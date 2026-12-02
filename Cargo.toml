@@ -248,7 +248,7 @@ sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sh
 # [MANTLE] substrate-bn: mantle-xyz/bn tag patch-0.6.0-sp1-6.10.0-substrate-bn-mantle.1 = SP1's
 # patch-0.6.0-sp1-6.10.0-substrate-bn + a native-only (non-zkvm) Montgomery fast path for BN254
 # multiplication; the zkVM path is untouched. Without it, host witness generation for bn254-pairing
-# blocks is ~57x slower than upstream (MANTLE_CHANGES.md §3.12e). Pinned by `rev` (tags are mutable).
+# blocks is ~57x slower than upstream (MANTLE_CHANGES.md §3.14). Pinned by `rev` (tags are mutable).
 # On every SP1 bump, re-apply that commit on the new sp1-patches/bn tag — switching back to
 # sp1-patches silently loses the fix (witnessgen just gets slow again).
 substrate-bn = { git = "https://github.com/mantle-xyz/bn", rev = "6fd9e7c76bc42e722941e0f5173123afa806f25c" }
