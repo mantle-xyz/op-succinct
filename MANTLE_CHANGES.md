@@ -10,7 +10,7 @@ synchronizing future upstream changes.
 
 | Item | Value |
 |---|---|
-| Upstream tracking point | succinctlabs/op-succinct tag `v3.14.0` @ `eaea64fd`, on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
+| Upstream tracking point | succinctlabs/op-succinct tag `v3.14.2` @ `aca26832` (merged in `f7c82947`), on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
 | Mantle branch | `main` (this repo, `origin` = `mantle-xyz/op-succinct`). Sync branches are cut from `main` and merged back by PR; both the `mantle/op-succinct-v3.8.1` and `mantle/proposer-hardening` branches were deleted once merged (PR #43 / #46). |
 | Rust toolchain | nightly-2026-05-15 (rustc 1.97-nightly; see `rust-toolchain.toml`) |
 | Dependency source: kona / op-alloy / alloy-op-evm / op-revm | `mantle-xyz/mantle-v2` @ **tag `v1.7.0`** (`95c43e68`), 27 entries — kona v1.8.0 line (§3.12g). Last released state was tag `mantle-v1.6.3` (`05e2f58d`). Note mantle-v2 tags use both `v` and `mantle-v` prefixes (`v1.7.0` has no `mantle-v1.7.0` twin); a plain `sort` puts `mantle-v*` *before* every `v*` tag, so "latest" is not the tail of a sorted list. |
@@ -65,6 +65,7 @@ deliberately different jobs:
 | Phase 5 follow-up | op-node pre-Interop compat — relax `rpc_types::SyncStatus` post-Interop fields to `Option<>` so the host can deserialize prod op-node responses (equivalent of `5efd6ead`) | ✅ |
 | Upstream sync v3.8.1 → v3.12.0 | 22 upstream commits: takes #923 (checkpoint anchored to `safe`, upstreamed — see §3.10), #951/#952 (`invalidated_at` + range canonicality reconciliation), #924 (KZG `Ok(false)` fix), SP1 6.1.0 → 6.4.0. Drops the new `altda` DA backend. See §3.11. | ✅ |
 | Upstream sync v3.12.0 → v3.14.0 | 8 upstream commits. Takes the kona v1.5.1 → v1.7.0 adaptation (#988), the Celestia removal (#983) and the CI hardening. Skips mTLS (#976) and the AggLayer gRPC server (#980/#987) — see §3.12 / §3.12a. | ✅ |
+| Upstream sync v3.14.0 → v3.14.2 | kona v1.8.0 line from mantle-v2 (`f7c82947`); takes upstream #1009 (deposit-only fallback only on a proven-invalid payload) and mTLS (#976, `e491ea96`, once SP1 had moved past 6.5.0). AggLayer gRPC server still skipped. Merged `main` twice (§3.12c, §3.12f); pins moved to tags (§3.12d, §3.12g). | ✅ |
 | Upstream sync to v4.x | **Not on the roadmap, and not a "catch up" — v3 and v4 are two lines maintained in parallel, on different contracts.** Do not read v4's higher version number as v3 being superseded. Tag dates prove the parallelism: v3.12.0 and v4.7.0 both shipped 2026-08-17, v3.14.0 and v4.9.0 both 2026-09-12; v4.3.1 predates v3.12.0 by three months. Upstream marks the line in its commit subjects (`ci(v3):`, `feat(v3):`, `remove Celestia support from v3`). We are a v3 fork on the v117 contracts (§2.3); moving to v4 is a contract migration, not a dependency sync, and nothing in §4's workflow applies to it. **Keep syncing along v3.** | ⏸️ |
 
 ### 1.1 Supported L2 block range — Arsia and later only
@@ -1259,7 +1260,7 @@ fact that can change without anyone noticing.
 | `kona-*` / `op-alloy-*` / `alloy-op-evm` | optimism tag `kona-client/v1.7.0` | `mantle-xyz/mantle-v2` branch `dev/mantle-v1.6.3` | Same kona version, different source; the Mantle protocol layer only exists in mantle-v2. Mechanical "keep ours" every sync. |
 | `op-revm` | crates.io / optimism tree | **`mantle-xyz/mantle-v2`** | Changed source this round. bluealloy deleted `crates/op-revm` after v107, so it is now a workspace path member (`rust/op-revm/`) of mantle-v2 rather than a crate in `mantle-xyz/revm`. Note crates.io's published `op-revm 20.0.0` is *older than its version string implies* — never resolve it from the registry. |
 | revm family (12 crates) | crates.io `41.0.0` | `mantle-xyz/revm` branch `dev/mantle-v1.6.3` | Same 12-crate list as mantle-v2's own `[patch.crates-io]`; `op-revm` is deliberately **not** in that list on either side. |
-| mTLS for network proving (#976) | added | **skipped** | Needs `sp1-sdk >= 6.5.0`, which moves only together with the sp1-cluster tag. Deferred, not rejected — §3.12a has the ordering. |
+| mTLS for network proving (#976) | added | **skipped** this round; **taken** in the v3.14.2 round (`e491ea96`) | Needed `sp1-sdk >= 6.5.0`, which moves only together with the sp1-cluster tag. Deferred, not rejected — §3.12a has the ordering. |
 | validity gRPC server (#980/#987) | added | **skipped** | AggLayer-driven external aggregation. Deferred entry below. |
 | Celestia removal (#983) | removed | already absent | Dropped in Phase 2; take upstream's deletions to clear residue. |
 
@@ -1285,7 +1286,7 @@ conflict-driven review. Check for these by name on the next sync:
 | What came in silently | Why it matters | Resolution |
 |---|---|---|
 | `sp1-sdk` `6.4.0 → 6.8.0` and `sp1-cluster` `v2.7.2 → v2.8.3` | The SP1 pin is a deliberate hold (§3.12a); nine version strings moved at once | Reverted. Cross-check `justfile`'s `cargo-prove --tag` still matches — a mismatch there builds ELFs on a different toolchain than the host expects. |
-| The entire mTLS implementation in `utils/host/src/network.rs` (+131) | Fails to compile against sp1-sdk 6.4.0 (`client_identity` is a 6.5.0 API), and `validity/src/proposer.rs` had auto-merged to call its `build_network_prover` wrapper | Restored our file wholesale — upstream's only change to it in this range was mTLS, and we had never touched it. `proposer.rs` reverted to the inline `ProverClient::builder()` form, which also needed `ProverClient` added back to the `sp1_sdk` import list. |
+| The entire mTLS implementation in `utils/host/src/network.rs` (+131) | Fails to compile against sp1-sdk 6.4.0 (`client_identity` is a 6.5.0 API), and `validity/src/proposer.rs` had auto-merged to call its `build_network_prover` wrapper | Restored our file wholesale — upstream's only change to it in this range was mTLS, and we had never touched it. `proposer.rs` reverted to the inline `ProverClient::builder()` form, which also needed `ProverClient` added back to the `sp1_sdk` import list. **Superseded:** the v3.14.2 round took mTLS (`e491ea96`) and restored upstream's `network.rs` and `build_network_prover`. |
 | eigenda / agglayer Docker build steps in `.github/workflows/docker-build.yml` | Reference Dockerfiles this fork does not ship; the job fails outright | Removed — along with a leftover *celestia* step of our own whose Dockerfile was deleted back in Phase 2 but whose CI step was never cleaned up. Gate: every `file:` in that workflow must exist on disk. |
 
 **AggLayer code reaches well past its feature gate.** Declining the feature (§3.12a) meant
@@ -1335,6 +1336,9 @@ re-litigate the decision from scratch — and, for the first one, so nobody conc
 to" when the real answer is "we could not".
 
 **mTLS for network proving — deferred on ordering, not blocked.**
+
+> **Update:** taken in the v3.14.2 round (`e491ea96`), once SP1 had moved past 6.5.0;
+> `book/advanced/prover-network.md` is back. What follows is the record of why it waited.
 
 `5d0ff8d6` (#976) adds optional mutual-TLS client credentials for the Succinct Prover Network:
 two env vars (`NETWORK_MTLS_CERT_PATH` / `NETWORK_MTLS_KEY_PATH`, both-or-neither), a
@@ -1427,7 +1431,8 @@ the `altda` feature, which is not in this workspace (§3.1). The mTLS page is th
 have cost an operator real time: set both variables against a private endpoint and the process
 starts normally, presents no client certificate, and then fails at the first proof request with an
 error that says nothing about certificates. All three are removed, along with `AGG_PROOF_MODE`'s
-`compressed` value, which `parse_agg_proof_mode(…, false)` rejects.
+`compressed` value, which `parse_agg_proof_mode(…, false)` rejects. (The mTLS page came back
+with the feature in `e491ea96`; the other two stay removed.)
 
 **Gate for the next sync: the conflict list is not the review scope.** After the merge, check the
 files git never flagged — workflow YAML, `Dockerfile*`, `justfile`, `book/`, `.sqlx/` — separately
@@ -1865,7 +1870,7 @@ this fork, so the content is irrelevant by construction.
 ```bash
 # Re-delete in one go after a sync merge reports delete/modify on any of these:
 git rm -r --ignore-unmatch \
-  book/fault_proofs book/validity/experimental book/advanced/prover-network.md \
+  book/fault_proofs book/validity/experimental \
   .github/workflows/docker-build-lite.yml .github/workflows/integration-tests.yml \
   tests/e2e/faultproof tests/presets/faultproof.go \
   tests/monitoring/grafana/dashboards/faultproof.json \
@@ -1876,7 +1881,6 @@ git rm -r --ignore-unmatch \
 |---|---|---|
 | `book/fault_proofs/**`, `tests/e2e/faultproof/**`, `tests/presets/faultproof.go`, `tests/monitoring/grafana/dashboards/faultproof.json`, `.github/workflows/docker-build-lite.yml` | Fault Proof removed wholesale in Phase 3 — the Rust crate and contracts went then, these did not | §2.3, §3.3 |
 | `book/validity/experimental/**`, `docker-compose-eigenda.yml`, `.github/workflows/integration-tests.yml` | EigenDA/Celestia dropped in Phase 2; the workflow's only two jobs are Fault Proof and an EigenDA-only DA matrix | §3.1 |
-| `book/advanced/prover-network.md` | Documents the mTLS feature declined in §3.12a | §3.12a |
 
 **Why delete rather than keep them in sync.** Measured on the v3.12.0 → v3.14.0 range: had these
 paths already been deleted, that sync would have raised **10** extra `delete/modify` conflicts —
@@ -2006,7 +2010,7 @@ the host just needs `cargo` and the SP1 CLI on PATH.
 |---|---|---|
 | **alloy-evm major bump** | Upstream raises alloy-evm to v0.35+ | `alloy-evm` is unpatched (crates.io), but `alloy-op-evm` comes from mantle-v2 and the two must agree — a mismatch surfaces as duplicate `alloy_evm` types. Wait for mantle-v2 to move, then bump its tag here (kona + revm tags in lockstep). |
 | **op-revm v19 → v20+ drift** | mantle-elysium does not track upstream op-revm. New OpSpecId variants surface. | `cargo build` will flag non-exhaustive matches. The KARST treatment in mantle-v2/rust kona genesis sync is the reference pattern (comment out the unsupported arm with `[MANTLE]` rationale). |
-| **SP1 pin held below upstream** | Already actionable — the blocker is operational, not technical | We run `sp1-cluster v2.7.2` / `sp1-sdk =6.4.0`; upstream v3.14.0 runs `v2.8.3` / `=6.8.0`. The pairing that would let us move **already exists**, so nothing needs to "land" first. What is unresolved is whether a v2.8.3 *client* can drive the self-hosted cluster *service* at its deployed version — and that bump is workspace-wide, hitting the official-network path too. mTLS (#976) rides on this. Ordered steps in §3.12a. |
+| **SP1 pin held below upstream** | Resolved | SP1 `=6.10.0` + sp1-cluster `v2.9.0` (§3.11a, §3.12c), ahead of upstream v3.14.2's 6.8.x; mTLS taken (`e491ea96`). On the next SP1 bump, move the sp1-cluster tag with it and re-check `tonic_matches_the_sdk`. |
 | **mantle-xyz/op-succinct origin/main divergence** | Someone lands new Mantle features directly on `origin/main` instead of this v3.8.1 branch. | Treat this branch as the source of truth going forward; pull-and-port new origin/main commits the way Phase 5 did. Add an entry to §3 for each port. |
 | **Contracts protocol change** | Mantle network upgrade lands new on-chain contracts. | New v117-style port from the canonical Mantle contracts release into `contracts/`. The contracts side is decoupled from the Rust workspace; bump independently. |
 | **GCP HSM auth model shift** | Mantle adopts Workload Identity Federation; ops stops setting `HSM_CREDENTIALS`. | The upstream 4-env branch and metadata-service fallback are already in place — no code change needed; just stop setting `HSM_API_NAME` and configure the cluster identity instead. |
