@@ -13,8 +13,8 @@ synchronizing future upstream changes.
 | Upstream tracking point | succinctlabs/op-succinct tag `v3.14.0` @ `eaea64fd`, on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
 | Mantle branch | `main` (this repo, `origin` = `mantle-xyz/op-succinct`). Sync branches are cut from `main` and merged back by PR; both the `mantle/op-succinct-v3.8.1` and `mantle/proposer-hardening` branches were deleted once merged (PR #43 / #46). |
 | Rust toolchain | nightly-2026-05-15 (rustc 1.97-nightly; see `rust-toolchain.toml`) |
-| Dependency source: kona / op-alloy / alloy-op-evm / op-revm | ⚠️ **In development (§3.12d): rev-pinned**, `mantle-xyz/mantle-v2` @ `rev = 8a159aa7` (head of `dev/mantle-v1.7.0`; no `mantle-v1.7.0` tag yet), 27 entries — kona v1.8.0 line. Must become a tag before release. Last released state was tag `mantle-v1.6.3` (`05e2f58d`). Note mantle-v2 switched to the `mantle-v` tag prefix; a plain `sort` puts those *before* every `v*` tag, so "latest" is not the tail of a sorted list. |
-| Dependency source: revm family | `mantle-xyz/revm` @ `rev = c6df4c5ef` via `[patch.crates-io]`, 14 entries → revm **41.0.0** (unchanged by §3.12d: mantle-v2 `8a159aa7` patches the same revm commit). `op-revm` **20.0.0** comes from mantle-v2 (a path member there since bluealloy deleted `crates/op-revm`). Moves in **lockstep** with the kona pin above. Last released state was tag `v107-mantle-arsia.2` (revm 38 / op-revm 19). |
+| Dependency source: kona / op-alloy / alloy-op-evm / op-revm | `mantle-xyz/mantle-v2` @ **tag `v1.7.0`** (`95c43e68`), 27 entries — kona v1.8.0 line (§3.12g). Last released state was tag `mantle-v1.6.3` (`05e2f58d`). Note mantle-v2 tags use both `v` and `mantle-v` prefixes (`v1.7.0` has no `mantle-v1.7.0` twin); a plain `sort` puts `mantle-v*` *before* every `v*` tag, so "latest" is not the tail of a sorted list. |
+| Dependency source: revm family | `mantle-xyz/revm` @ **tag `v113-mantle.1`** (`6e6d3422`) via `[patch.crates-io]`, 14 entries → revm **41.0.0** — the tag mantle-v2 `v1.7.0` itself patches to, and reth `mantle-v1.7.0` pairs with (§3.12g). `op-revm` **20.0.0** comes from mantle-v2 (a path member there since bluealloy deleted `crates/op-revm`). Moves in **lockstep** with the kona pin above. Last released state was tag `v107-mantle-arsia.2` (revm 38 / op-revm 19). |
 | Dependency source: alloy-evm | **upstream `alloy-rs/evm` from crates.io (`0.37.0`, resolves 0.37.1) — NOT patched.** The former `mantle-xyz/evm @ mantle-v0.34.0` fork only added a dead-code `token_ratio` trait method; mantle-v2/rust dropped it at `d2e4ebea` (commit `75d90fc71`), so the `[patch.crates-io]` redirect was removed here to stay in lockstep. |
 | Dependency source: alloy core/network | crates.io `=2.4.2` — deliberately **ahead** of upstream v3.14.0's `=2.1.1`, because kona v1.7.0's Mantle registry sets `ChainConfig.bogota_time`, which needs alloy-genesis 2.4.x. The direction reversed from the previous sync; see §3.12. |
 | Dependency source: alloy-primitives | crates.io `1.6.0` (resolves 1.7.3), moved with the kona v1.7.0 lockstep. The `sha3` patch tag moved with it: `patch-sha3-0.11.0-sp1-6.0.0`. Getting this pair out of step silently drops SP1 keccak acceleration; see §3.11's trap and the `patch.unused` check in §3.12. |
@@ -90,8 +90,7 @@ Pick `--start` / `--end` ≥ 94355444 (mainnet) for any cost-estimator or proof 
 
 Every kona-genesis / kona-protocol / kona-derive / kona-executor / kona-host / op-alloy /
 alloy-op-evm dependency in `Cargo.toml` is sourced from `mantle-xyz/mantle-v2` at the
-pinned ref — currently `rev = "8a159aa7…"` (27 entries; head of `dev/mantle-v1.7.0`) while the
-kona v1.8.0 work is in development, see §3.12d. The mantle-v2/rust side owns:
+pinned ref — currently tag `v1.7.0` (27 entries), see §3.12g. The mantle-v2/rust side owns:
 
 - Mantle hardforks (ARSIA / JOVIAN / SKADI / LIMB) and their bundles
 - BVM_ETH deposit-tx fields end-to-end
@@ -1468,9 +1467,9 @@ exists yet and a branch ref is mutable.
 | `Cargo.lock` | only the mantle-v2 `source` lines change. Unrelated drift a fresh resolve pulled in (hyper-util, quinn, quinn-udp, winapi-util) was reverted; `cargo metadata --locked` passes, `[[patch.unused]]` = 0 |
 | `elf/` | rebuilt (`just build-elfs`, docker `v6.10.0`); two builds give identical sha256. vkeys: range `0x5256d73031e9969c5ad89f1e686fa25d0b735f2f49f6cc1824bb6e550deac5ce`, aggregation `0x008ea9ad19cbe3c09cfd39bad8d5593d1ebebbe8ad8ad505845158b6e3ff2568` |
 
-**Before release:** once mantle-v2 tags `mantle-v1.7.0`, swap the 27 `rev = ...` to
-`tag = "mantle-v1.7.0"` and confirm the tag resolves to `8a159aa7` in `Cargo.lock`. A different
-commit means the ELFs and vkeys above are not the ones that were tested — rebuild and recompute.
+**Done in §3.12g.** The tag that was cut is `v1.7.0`, not `mantle-v1.7.0`, and it resolves to
+`95c43e68`, five commits past `8a159aa7` (revm re-pinned to `v113-mantle.1`), so the ELFs were
+rebuilt and the vkeys recomputed there.
 
 
 
@@ -1485,10 +1484,10 @@ change are identical.
 
 **vkeys on this line differ from §3.14's.** §3.14's table and Rollout give `main`'s vkeys
 (`0x070da401…` / `0x00ad69c4…`), and its "this branch" means `main`; they do not apply here.
-This line's vkeys, unchanged by §3.12f, are range
-`0x2b93f2563f682c1e77ccb6ba0f4a68a54b8e253b780573ec612f65632dea02e1` / aggregation
-`0x0021217df6347a45fd7d238bd629868cc866f1ee8222e6c59a8c6dcbec7d5299` (before the bn change:
-`0x5256d730…c5ce` / `0x008ea9ad…2568`, §3.12d). Follow §3.14's Rollout steps with these values.
+This line's current vkeys are in §3.12g (the tag switch changed them). Earlier values on this
+line, for reference: `0x2b93f256…02e1` / `0x0021217d…5299` (§3.12e/§3.12f) and before the bn
+change `0x5256d730…c5ce` / `0x008ea9ad…2568` (§3.12d). Follow §3.14's Rollout steps with the
+§3.12g values.
 
 #### 3.12f Merged `main` (#69, `mantle-v1.6.5`), 2026-12-02
 
@@ -1505,6 +1504,29 @@ per §3.11a's merge guide:
 | Auto-merged code | §3.13–§3.15's functions (`handle_failed_task`, `try_reset_unaccepted`, `create_aggregation_proofs`, `aggregation_end_on_grid`, `run_loop_iteration`) are identical to `main`'s. `add_new_ranges` differs only by upstream's `fetcher.get_max_provable_l2_block_number()`: it always returns a number, so the "no new block" early return is gone. With no new block, `find_gaps` is empty and gas splitting returns no ranges without the `submissionInterval()` read. `make_proof_request` differs only by the upstream capacity arguments; a skipped start returns `Ok` and never reaches the failure path, so §3.13's "row still `Unrequested`/`WitnessGeneration` ⇒ not accepted" holds |
 | MANTLE_CHANGES | §3.12e reduced to what is specific to this line; §3.14 is the single write-up of the bn change |
 | `elf/` | rebuilt on the merged tree: **byte-identical to this branch's** (`386dbbfb` / `3d94a9dd`), since the only guest-affecting change in #69 is the bn pin this branch already had. vkeys unchanged: range `0x2b93f2563f682c1e77ccb6ba0f4a68a54b8e253b780573ec612f65632dea02e1`, aggregation `0x0021217df6347a45fd7d238bd629868cc866f1ee8222e6c59a8c6dcbec7d5299` |
+
+#### 3.12g mantle-v2 and revm pinned by release tag, 2026-12-09
+
+The development pins become the release tags. reth `mantle-v1.7.0` names the set: "Paired
+components: mantle-v2 `v1.7.0`, revm `v113-mantle.1`, revm-inspectors `v0.41.4-mantle.1` (all
+pinned by tag)", with no consensus change.
+
+| Pin | Before | After |
+|---|---|---|
+| mantle-v2 (27 entries) | `rev = 8a159aa7` (`dev/mantle-v1.7.0`) | `tag = "v1.7.0"` → `95c43e68` |
+| revm (14 entries) | `rev = c6df4c5ef` | `tag = "v113-mantle.1"` → `6e6d3422` (the tag mantle-v2 `v1.7.0` patches to) |
+
+**Not a no-op rename.** Both tags are descendants of the old revs, with code on top:
+- mantle-v2 `8a159aa7..95c43e68`: five commits. Under `rust/` only `Cargo.toml`/`Cargo.lock`
+  change (revm re-pinned to `v113-mantle.1`, #437); the rest is the Go gas-oracle (#425).
+- revm `c6df4c5ef..6e6d3422`: two upstream backports — `#3805` (inspector: ignore stale
+  selfdestruct journal entries; tracing only) and `#3916` (state: `CodeChange` accessors in the
+  BAL conversion; no behaviour change, and BAL is not active on Mantle).
+
+`Cargo.lock` changes only the 41 mantle-v2/revm `source` lines (29 + 12): no version moves, no
+unrelated drift; `cargo metadata --locked` passes, `[[patch.unused]]` = 0. The guest sees new
+dependency sources, so the ELFs and vkeys change: rebuilt with `just build-elfs` (docker
+`v6.10.0`), two builds identical. vkeys: range `0x19b3b042144958785595944d0a3127ac150618ad7281e2660b24c8886f165721`, aggregation `0x007241bd037f61cd6038111dc480a97f35893d42ce85f41ca51c20fff71b0fe5`.
 
 ### 3.13 Range failures before the prover accepted them no longer bisect; per-stage latency histograms (QA, 2026-11)
 
@@ -1971,7 +1993,7 @@ the host just needs `cargo` and the SP1 CLI on PATH.
 | Location | Why it churns | Post-sync checks |
 |---|---|---|
 | `Cargo.toml` `[patch.crates-io]` | Every upstream dep bump might add/remove a revm-family crate. | Diff against `mantle-v2/rust/Cargo.toml` `[patch.crates-io]` — keep them in lock-step. |
-| `Cargo.toml` mantle-v2 / revm pins | All entries share one ref; bump them together. A split leaves two `alloy_evm` / `op-revm` versions in the graph. | Currently **rev**-pinned during the kona v1.8.0 work (§3.12d): `grep -c 'mantle-v2", rev = "8a159aa77fc25d67b1b3010b1307536d1c212c4f"'` = 27 and `grep -c 'revm", rev = "c6df4c5ef5334e7757a2b538bd0f39d77cb8cf12"'` = 14. The mantle-v2 pin must become `tag = ...` before release — see §3.12d. |
+| `Cargo.toml` mantle-v2 / revm pins | All entries share one ref; bump them together. A split leaves two `alloy_evm` / `op-revm` versions in the graph. | Pinned by tag (§3.12g): `grep -c 'mantle-v2", tag = "v1.7.0"'` = 27 and `grep -c 'revm", tag = "v113-mantle.1"'` = 14. Move revm only to the tag mantle-v2's own `[patch.crates-io]` uses. |
 | `utils/signer/src/lib.rs::from_env` | New auth backends or env-var conventions arrive in alloy-signer-gcp. | Verify the `HSM_API_NAME` branch still compiles + the precedence ordering still puts Mantle compat first. |
 | `bindings/build.rs` `required_contracts` | New contract ABIs land upstream. | Diff vs upstream's list; if a new FP-related ABI appears, drop it (FP is gone). |
 | `validity/src/proposer.rs` | The proposer flow is the most-edited file in this repo. | Look for any spot where upstream replaced our checkpoint-validation logic — `historicBlockHashes` cross-check must stay. |
