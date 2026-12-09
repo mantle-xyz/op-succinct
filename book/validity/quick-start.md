@@ -2,10 +2,6 @@
 
 This guide will walk you through the steps to deploy OP Succinct for your OP Stack chain. By the end of this guide, you will have a deployed smart contract on L1 that is tracking the state of your OP Stack chain with mock SP1 proofs and Ethereum as the data availability layer.
 
-```admonish note
-For OP Stack chain with alternative DA layers, please refer to the [Experimental Features](./experimental/experimental.md) section.
-```
-
 ## Prerequisites
 
 - Compatible RPCs. If you don't have these already, see [Node Setup](../advanced/node-setup.md) for more information.
