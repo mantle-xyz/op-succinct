@@ -10,7 +10,7 @@ synchronizing future upstream changes.
 
 | Item | Value |
 |---|---|
-| Upstream tracking point | succinctlabs/op-succinct tag `v3.14.2` @ `aca26832` (merged in `f7c82947`), on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
+| Upstream tracking point | succinctlabs/op-succinct tag `v3.16.0` @ `8b6f696e` (§3.16; kona 1.9 from #1064 held). Previous: `v3.14.2` @ `aca26832` (merged in `f7c82947`), on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
 | Mantle branch | `main` (this repo, `origin` = `mantle-xyz/op-succinct`). Sync branches are cut from `main` and merged back by PR; both the `mantle/op-succinct-v3.8.1` and `mantle/proposer-hardening` branches were deleted once merged (PR #43 / #46). |
 | Rust toolchain | nightly-2026-05-15 (rustc 1.97-nightly; see `rust-toolchain.toml`) |
 | Dependency source: kona / op-alloy / alloy-op-evm / op-revm | `mantle-xyz/mantle-v2` @ **tag `v1.7.0`** (`95c43e68`), 27 entries — kona v1.8.0 line (§3.12g). Last released state was tag `mantle-v1.6.3` (`05e2f58d`). Note mantle-v2 tags use both `v` and `mantle-v` prefixes (`v1.7.0` has no `mantle-v1.7.0` twin); a plain `sort` puts `mantle-v*` *before* every `v*` tag, so "latest" is not the tail of a sorted list. |
@@ -66,6 +66,7 @@ deliberately different jobs:
 | Upstream sync v3.8.1 → v3.12.0 | 22 upstream commits: takes #923 (checkpoint anchored to `safe`, upstreamed — see §3.10), #951/#952 (`invalidated_at` + range canonicality reconciliation), #924 (KZG `Ok(false)` fix), SP1 6.1.0 → 6.4.0. Drops the new `altda` DA backend. See §3.11. | ✅ |
 | Upstream sync v3.12.0 → v3.14.0 | 8 upstream commits. Takes the kona v1.5.1 → v1.7.0 adaptation (#988), the Celestia removal (#983) and the CI hardening. Skips mTLS (#976) and the AggLayer gRPC server (#980/#987) — see §3.12 / §3.12a. | ✅ |
 | Upstream sync v3.14.0 → v3.14.2 | kona v1.8.0 line from mantle-v2 (`f7c82947`); takes upstream #1009 (deposit-only fallback only on a proven-invalid payload) and mTLS (#976, `e491ea96`, once SP1 had moved past 6.5.0). AggLayer gRPC server still skipped. Merged `main` twice (§3.12c, §3.12f); pins moved to tags (§3.12d, §3.12g). | ✅ |
+| Upstream sync v3.14.2 → v3.16.0 | 18 upstream commits: takes the configurable L1 head buffer (#1054, deploy with `L1_HEAD_BUFFER=20`), sp1-patches/bn `-r1` (via mantle-xyz/bn), cargo-deny and the lockfile security updates. Holds Kona 1.9 (#1064). See §3.16. | ✅ |
 | Upstream sync to v4.x | **Not on the roadmap, and not a "catch up" — v3 and v4 are two lines maintained in parallel, on different contracts.** Do not read v4's higher version number as v3 being superseded. Tag dates prove the parallelism: v3.12.0 and v4.7.0 both shipped 2026-08-17, v3.14.0 and v4.9.0 both 2026-09-12; v4.3.1 predates v3.12.0 by three months. Upstream marks the line in its commit subjects (`ci(v3):`, `feat(v3):`, `remove Celestia support from v3`). We are a v3 fork on the v117 contracts (§2.3); moving to v4 is a contract migration, not a dependency sync, and nothing in §4's workflow applies to it. **Keep syncing along v3.** | ⏸️ |
 
 ### 1.1 Supported L2 block range — Arsia and later only
@@ -1643,6 +1644,10 @@ sum by (req_type, backend) (rate(succinct_proof_submit_duration_seconds_count{ou
 
 ### 3.14 substrate-bn: native BN254 multiplication fast path (load test, 2026-11)
 
+> **Update (§3.16):** rebased onto sp1-patches `-r1`. The pin is now mantle-xyz/bn tag
+> `patch-0.6.0-sp1-6.10.0-substrate-bn-r1-mantle.1` @ `ed6336c0` (fast path `6fd9e7c` + the `-r1`
+> commit, re-signed). The text below describes the fast path itself, which did not change.
+
 **Symptom.** In the 2026-11-10 load test, a range containing 150 blocks of bn254 pairing calls
 (~3.79M gas each) took 1234–1397s of witness generation, close to `WITNESSGEN_TIMEOUT`; the same
 range without them took 63s. Exported locally, the pairing window took 1223s against 25s for an
@@ -1781,6 +1786,54 @@ cluster hardware; re-derive them after a cluster change (source: mantle-performa
 captured by gas or transaction count. The self-hosted cluster enforces `RANGE_CYCLE_LIMIT` (a range
 over it comes back `Unexecutable` and is bisected at once); it does not enforce `RANGE_GAS_LIMIT`.
 
+### 3.16 Upstream sync v3.14.2 → v3.16.0 (kona stays on the v1.8.0 line), 2026-12
+
+Merged upstream tag `v3.16.0` (`8b6f696e`), 18 commits past `v3.14.2`, on branch
+`mantle/op-succinct-v3.16.0`. Merged, not squashed. The mantle-v2 (`v1.7.0`, kona v1.8.0) and revm
+(`v113-mantle.1`) pins are unchanged: upstream's Kona 1.9 commit is held (below).
+
+#### What came in
+
+| Upstream | Taken as | Notes |
+|---|---|---|
+| #1054 configurable `L1_HEAD_BUFFER` + checkpoint coverage | taken | **Behaviour change.** The fixed `+20` L1 blocks after the SafeDB batch block becomes `L1_HEAD_BUFFER`, default **0** on the SafeDB path (20 on the timestamp fallback). Still capped by `L1_BLOCK_TAG` (default `finalized`), so finality is unaffected; the only risk of 0 is a derivation that needs lookahead past the batch block (a liveness failure, not a wrong proof). **Rollout prerequisite: set `L1_HEAD_BUFFER=20` in every environment (mantle-config) before this image is deployed**, until 0 is measured on Mantle ranges (P0 baseline, `evm2-baseline/blob-archive`). The code keeps upstream's default of 0 on purpose (no `[MANTLE]` deviation), so a missed environment silently runs with 0; with 20 the behaviour is byte-for-byte that of `origin/main`. The witness cache key now includes the L1 head. |
+| #1060 / #1063 lockfile security updates; #1050's url / OpenSSL; v3.15.0's AWS-LC / rustls / zstd | lockfile only | `Cargo.lock` taken `--ours`, then each package moved with `cargo update -p … --precise` to upstream v3.16.0's version: serde_json 1.0.157; aws-sdk-s3 1.122.0, which drops aws-smithy-json 0.61.9 (RUSTSEC-2026-0661) — aws-smithy-json is 0.62.7 only, with aws-smithy-runtime-api 1.12.3 / aws-smithy-types 1.9.0 for our AWS KMS signer; url 2.5.9; openssl 0.10.82 / openssl-sys 0.9.118; rustls 0.23.46 (rustls-webpki 0.103.17, one patch above upstream); webpki-roots / webpki-root-certs 1.0.11; aws-lc-rs 1.18.2 / aws-lc-sys 0.46.0; zstd 0.13.5 / zstd-safe 7.4.1 / zstd-sys 2.1.2; **ruint 1.21.1 (in the guest, changes the ELFs)**; rkyv 0.8.18; crossbeam-epoch 0.9.21; anyhow 1.0.104. Fork-only: ctutils 0.4.2 → 0.4.9 (RUSTSEC-2026-0385; `digest 0.11 → hmac → aws-sigv4`, host only — not in the range or aggregation graph). Transitive moves came along (form_urlencoded, aws-smithy-checksums, crc-fast, lru, new aws-smithy-schema / md-5 0.11 / sha1 0.11 / ark-* 0.6), at upstream's versions, except syn 3.0.10 (upstream 3.0.9, via rkyv_derive 0.8.18) and cmov 0.5.3 → 0.5.4 (fork-only, with ctutils). `--precise` first pulled aws-lc-rs to 1.20 and zstd-sys to 2.2.0 (zstd 1.6.0); both were pinned back to upstream's versions. |
+| #1050 sp1-patches/bn `-r1` | **ported** | Upstream moves to `patch-0.6.0-sp1-6.10.0-substrate-bn-r1`: `G1 → AffineG1` and `G2 → AffineG2` map the point at infinity to zero instead of panicking (plus doc comments). revm's bn254 precompile calls `AffineG1::from_jacobian` and `G2::from(AffineG2)`, so the guest never reached the fixed paths, but it is taken anyway. Our fork carries a native fast path (§3.14), so the fix arrives as mantle-xyz/bn tag `patch-0.6.0-sp1-6.10.0-substrate-bn-r1-mantle.1` @ `ed6336c0` = `6fd9e7c` (fast path) + the `-r1` commit re-committed with a signature (mantle-xyz/bn requires signed commits and sp1-patches' `2bc7d524` is unsigned). Tree identical to `-r1` + `6fd9e7c`; `cargo test --release` in the bn repo: 39 passed. |
+| v3.15.0 `.cargo/config.toml` + `utils/host/build.rs` (RUSTSEC-2026-0620) | taken; no Dockerfile change | On x86_64 the config selects `curve25519_dalek_backend="serial"`, and `utils/host/build.rs` **fails an x86_64 host build without it**. `validity/Dockerfile` needs nothing: cargo-chef 0.1.71 stores `.cargo/config.toml` in the recipe and writes it back before `cook` (`src/skeleton/read.rs`, `mod.rs`), and `.dockerignore` does not exclude `.cargo`. A `RUSTFLAGS` / `CARGO_ENCODED_RUSTFLAGS` set by the build environment replaces the config's target rustflags entirely; the build then fails at `utils/host/build.rs` instead of shipping the vulnerable backend. Not verifiable on arm64: confirm on the first x86_64 image build that mantle-config's workflow sets neither. |
+| #1060 / #1061 cargo-deny (`deny.toml`, `.github/workflows/deny.yml`) | taken, `deny.toml` adapted | `deny.yml` runs on GitHub-hosted `ubuntu-latest`, so unlike the `runs-on` workflows it does run on this fork. Upstream's `allow-org` does not cover `mantle-xyz`; `[sources] allow-git` `[MANTLE]` lists `mantle-xyz/{mantle-v2,revm,bn}` one by one. With that and the lockfile updates above, cargo-deny 0.22.3 run as the workflow does (`--all-features --locked --config deny.toml`) passes `advisories` and `licenses bans sources`. Upstream's ignore reasons still name upstream-only crates (hokulea, EigenDA); `publish = false` comes with it. |
+| `utils/proof/src/execution.rs` `validate_range_execution` | taken | Rejects a nonzero guest exit code, missing boot info, and a block / pre-root / post-root that differs from the request. Upstream calls it only from `scripts/prove` and the cost estimator — **the proposer still does not check executions**, so a panicking guest's proof is still caught only by the on-chain relay rejection (§3.9). Wiring it into the proposer is separate work. |
+| Sysgo test harness (#1028), cost-estimator / cycle-count-diff workflows | taken as is | Needs `tests/optimism`, which this fork deleted (§4.2a); like the existing `e2e-sysgo-tests.yml` it does not run here (the heavy workflows need upstream's `runs-on` runners and are cancelled on this fork anyway). Taken to keep later syncs conflict-free. **`just tests` now runs the Sysgo suite; run unit tests with `just tests-rpc`.** `tests/justfile`'s `rust-tests` defaults to `MODE="workspace"` `[MANTLE]` (upstream's `fault-proof` default calls a recipe this fork does not have). |
+| Upstream docs for dropped features | removed | `tests/README.md` "Rust Fault Proof E2E" section; `RELEASE.md` step 5 (EigenDA / AltDA range keys); `book/validity/proposer.md` `L1_HEAD_BUFFER` row's external-aggregation sentence and its dead `#externally-driven-aggregation` link (replaced by the Mantle deployment value). |
+| Fault-proof fixes (#1019, bond claims, game discovery, #1026), AltDA / EigenDA / AggLayer code, Hokulea 1.4.3 / 1.5.0 | dropped | Re-deleted per §4.2a (34 `delete/modify` conflicts). The AggLayer external-aggregation code in `validity/src/proposer.rs` kept `--ours`; one auto-merged `#[cfg(feature = "agglayer")]` helper was removed (`unexpected cfg` warning, dead code here). The `highest_contiguous_end` → `contiguous_prefix_len` refactor came in unchanged. |
+| SP1 6.10.0 backport (#1038) | already here | §3.11a. |
+| Cost estimator (#1054 and the Sysgo work) | taken | **Behaviour change for load tests:** a range whose execution fails (or whose output differs from the request, via `validate_range_execution`) now fails the whole run instead of being logged and skipped; block counts are checked. |
+
+#### Held
+
+| Upstream | Why | Unblock |
+|---|---|---|
+| #1064 Kona 1.9 (`kona-client/v1.9.0`, alloy-evm 0.39, revm 43) | Our kona comes from mantle-v2, whose release line is kona v1.8.0; kona 1.9 exists only on its dev line (`dev/eip-8141`, which also carries the evm2 migration). No release tag with kona 1.9 is planned. The op-succinct side is `utils/client/src/precompiles/factory.rs` (snapshot → checkpoint API of alloy-op-evm), reverted `--ours`. | Take with the next mantle-v2 kona bump. On the evm2 branch it is moot: `ZkvmOpEvmFactory` is rewritten for `OpPrecompilesFactory`. |
+| upstream's `sha2-v11` patch | revm 41 uses sha2 0.10 only (§2.2 comment in `Cargo.toml`). | **Must be added when moving to evm2**, which depends on sha2 0.11: without it the sha256 precompile silently loses SP1 acceleration (measured 3–4.5×). |
+
+#### Verification (arm64, nightly-2026-05-15)
+
+- `cargo build --workspace`: ok. `cargo clippy --workspace --all-targets`: no errors; no new warnings.
+  `cargo fmt --all --check`: ok.
+- `cargo test --workspace --no-fail-fast -- --skip test_cycle_count_diff --skip test_post_to_github`:
+  263 passed, 9 ignored, 4 failed — `execute_batch`, `execute_batch_rejects_invalid_witness`,
+  `explicit_head_ignores_invalid_head_settings`, `cost_estimator_rejects_invalid_cached_witness`,
+  all at `get_rpcs_from_env` ("L1_RPC must be set"): RPC-backed tests, not run here.
+- Holds re-asserted (§4.2): SP1 `=6.10.0` ×9, sp1-cluster `v2.9.0` ×3, `--tag v6.10.0`, sha3 tag,
+  mantle-v2 `v1.7.0` ×27, revm `v113-mantle.1` ×14, one `revm` / one `op-revm` in the lock,
+  `[[patch.unused]]` 0, no DA backend in `Cargo.toml`, no new migration.
+- ELFs rebuilt with `just build-elfs` (SP1 docker `v6.10.0`), then `just vkeys`. **Both vkeys change** (ruint 1.21.1
+  in the guest, substrate-bn `-r1`, the JSON updates); a Safe transaction must update both:
+
+  | Program | ELF sha256 | vkey | `mantle-v1.7.0` vkey |
+  |---|---|---|---|
+  | range | `c9c6c72a7689b94b53e8d35c0656b5fd36b8312ddcf9702ce80b15dcf7c3b7a4` | `0x13b3dc8622c7b7d015802cac78137b8a60ab82d1255c5009790afd3149d83434` | `0x19b3b042…5721` |
+  | aggregation | `16fac056be585e6d657e1238e4128e86bbf1f2426af4eb1859d456d0eb34b9c1` | `0x0033e8619a5d5b5383a779ec59f39324a94274791dfe0e89bf15c7bbdacf18d2` | `0x007241bd…0fe5` |
+
 ## 4. Sync workflow
 
 When a new upstream Succinct Labs release lands on the **v3 line** (e.g. v3.15.0):
@@ -1827,8 +1880,10 @@ trusting a green build, re-assert the holds directly rather than reading the con
 
 ```bash
 # Every value below is a deliberate deviation from upstream. Any drift here came in silently.
-grep -c '"=6.4.0"' Cargo.toml                    # 9  — SP1 family (§3.12a)
-grep -c 'sp1-cluster.git", tag = "v2.7.2"' Cargo.toml   # 3
+grep -c '"=6.10.0"' Cargo.toml                   # 9  — SP1 family (§3.11a)
+grep -c 'sp1-cluster.git", tag = "v2.9.0"' Cargo.toml   # 3
+grep -c 'mantle-v2", tag = "v1.7.0"' Cargo.toml   # 27 — kona line (§3.12g)
+grep -c 'revm", tag = "v113-mantle.1"' Cargo.toml  # 14
 grep -oE 'cargo-prove prove build.*--tag v[0-9.]+' justfile | grep -oE 'v[0-9.]+$' | sort -u
                                                  # must equal the SP1 version above
 grep -oE 'patch-sha3-[0-9.]+-sp1-[0-9.]+' Cargo.toml    # tracks alloy-primitives, NOT the SDK
@@ -1874,7 +1929,12 @@ git rm -r --ignore-unmatch \
   .github/workflows/docker-build-lite.yml .github/workflows/integration-tests.yml \
   tests/e2e/faultproof tests/presets/faultproof.go \
   tests/monitoring/grafana/dashboards/faultproof.json \
-  docker-compose-eigenda.yml
+  docker-compose-eigenda.yml \
+  fault-proof utils/eigenda utils/altda programs/range/eigenda programs/range/altda \
+  elf/eigenda-range-elf-embedded elf/altda-range-elf-embedded \
+  validity/Dockerfile.agglayer validity/Dockerfile.altda validity/Dockerfile.eigenda \
+  validity/tests/external_aggregation.rs tests/e2e/validity/agglayer tests/optimism
+# The v3.16.0 sync (§3.16) hit 34 delete/modify conflicts; all fall under the paths above.
 ```
 
 | Path | Dropped because | Recorded in |

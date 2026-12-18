@@ -380,8 +380,18 @@ build-agg-elf:
     cd programs/aggregation
     ~/.sp1/bin/cargo-prove prove build --elf-name aggregation-elf --docker --tag v6.10.0 --output-directory ../../elf --ignore-rust-version
 
-# Run all unit tests except for the specified ones.
+# Compare both checkouts against the same finalized local Sysgo input.
+cycle-count-diff BASE:
+   cd tests && CYCLE_COUNT_BASE_DIR="{{absolute_path(BASE)}}" just rust-tests cycle-count
+
+# Run workspace tests against local Sysgo nodes.
 tests:
+   cd tests && just rust-tests workspace
+
+# Run workspace tests against RPCs supplied through the environment.
+# The bundle build script otherwise reuses an archive from before a version change.
+tests-rpc:
+   cargo clean --release -p postgresql_embedded
    cargo t --release \
     -- \
     --skip test_cycle_count_diff \
@@ -416,3 +426,11 @@ forge-build *ARGS:
     --sig "idonotexist()" \
     --skip-simulation \
     2>/dev/null || true
+
+# Run cost estimation over a recent range of local L2 blocks.
+cost-estimator-test:
+  cd tests && just rust-tests cost-estimator
+
+# Run the same estimator command against RPCs supplied through the environment.
+cost-estimator-rpc:
+  cargo run --bin cost-estimator --release -- --rolling

@@ -28,6 +28,8 @@ use sp1_sdk::{
     SP1VerifyingKey,
 };
 
+pub mod execution;
+
 use op_succinct_ethereum_host_utils::host::SingleChainOPSuccinctHost;
 
 /// Get the Ethereum range ELF.
