@@ -1,4 +1,5 @@
 [package]
+publish.workspace = true
 name = "op-succinct-scripts"
 version.workspace = true
 edition.workspace = true
@@ -81,6 +82,9 @@ op-succinct-elfs.workspace = true
 
 # sp1
 sp1-sdk.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 op-succinct-build-utils.workspace = true

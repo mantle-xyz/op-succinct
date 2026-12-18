@@ -615,10 +615,19 @@ fn highest_contiguous_end(
     expected_start: i64,
     completed_ranges: &[(i64, i64)],
 ) -> Result<Option<i64>> {
-    let mut current_end = expected_start;
-    let mut found = false;
+    let count = contiguous_prefix_len(expected_start, completed_ranges.iter().copied())?;
+    Ok(completed_ranges[..count].last().map(|&(_, end)| end))
+}
 
-    for &(start, end) in completed_ranges {
+/// Count consecutive ranges from the expected start. A gap can occur when proofs finish out of
+/// order.
+fn contiguous_prefix_len(
+    expected_start: i64,
+    ranges: impl Iterator<Item = (i64, i64)>,
+) -> Result<usize> {
+    let mut current_end = expected_start;
+    let mut count = 0;
+    for (start, end) in ranges {
         if start > current_end {
             break;
         }
@@ -632,10 +641,10 @@ fn highest_contiguous_end(
         }
 
         current_end = end;
-        found = true;
+        count += 1;
     }
 
-    Ok(found.then_some(current_end))
+    Ok(count)
 }
 
 async fn handle_terminal_proof_failure_before_request_details<F, FailureFut, DetailsFut, T>(
