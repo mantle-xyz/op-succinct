@@ -357,13 +357,14 @@ build-elfs: verify-git-pins build-range-elfs build-agg-elf
 # [MANTLE] Two adjustments vs. upstream Succinct Labs' justfile:
 #   1. Drop the `celestia`, `eigenda` and `altda` blocks — Phase 2 deleted those
 #      crates (Validity-Oracle-only runtime). Only `ethereum` remains.
-#   2. Pass `--ignore-rust-version` to `cargo-prove`. SP1's docker image has
-#      historically shipped an older rustc than our mantle-v2 deps (kona-genesis,
-#      alloy-op-evm, etc.) declare via `rust-version = "1.94"`. That build
-#      compiles those crates fine — the floor is a policy declaration, not a hard
-#      requirement — so we tell cargo to skip the MSRV check.
-#      TODO(v3.12.0 sync): re-test whether the SP1 v6.10.0 image still needs this.
-#      If its bundled rustc is >= 1.94, drop the flag from both recipes below.
+#   2. Pass `--ignore-rust-version` to `cargo-prove`. SP1's docker image ships
+#      an older rustc (v6.10.0: `succinct-1.96.0`) than our mantle-v2 deps
+#      (kona, op-evm2 on `dev/eip-8141`) declare via `rust-version = "1.100"`.
+#      That build compiles those crates fine — the floor is a policy declaration,
+#      not a hard requirement — so we tell cargo to skip the MSRV check. The one
+#      real incompatibility, evm2's use of `core::mem::DropGuard`, is handled by
+#      the mantle-xyz/evm2 patch (MANTLE_CHANGES.md §3.17). Required until SP1's
+#      guest toolchain reaches the deps' rust-version.
 build-range-elfs:
     #!/usr/bin/env bash
 
@@ -372,7 +373,7 @@ build-range-elfs:
 
 # Build ELF file for aggregation program.
 #
-# [MANTLE] `--ignore-rust-version` for the same SP1-1.93 vs mantle-v2-1.94
+# [MANTLE] `--ignore-rust-version` for the same SP1-1.96 vs mantle-v2-1.100
 # reason documented on `build-range-elfs` above.
 build-agg-elf:
     #!/usr/bin/env bash

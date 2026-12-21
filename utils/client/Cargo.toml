@@ -14,12 +14,13 @@ alloy-eips.workspace = true
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
 
-# Execution
-alloy-evm.workspace = true
-alloy-op-evm.workspace = true
-op-revm.workspace = true
-revm.workspace = true
-revm-precompile.workspace = true
+# Execution: evm2 / op-evm2 (mantle-v2 dev/eip-8141)
+evm2.workspace = true
+op-evm2.workspace = true
+# [MANTLE] SP1 patches k256 0.13.4 and p256 0.13.2 only; evm2 defaults to 0.14 for ecrecover and
+# P-256. The zkVM crypto provider (precompiles/custom.rs) routes both through these instead.
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc"] }
 
 # kona
 kona-preimage.workspace = true

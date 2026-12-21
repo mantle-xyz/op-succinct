@@ -925,72 +925,71 @@ where
             &requests,
         );
 
-        let ranges_to_prove = if self.requester_config.evm_gas_limit > 0 &&
-            disjoint_ranges.is_empty()
-        {
-            // No gaps to fill: skip the contract read and block fetches below.
-            Vec::new()
-        } else if self.requester_config.evm_gas_limit > 0 {
-            // [MANTLE] Gas-based ranges never cross a submission checkpoint (latest proposed +
-            // k × the effective submission interval — the same value `create_aggregation_proofs`
-            // uses), so aggregations land on the same grid as with block-based splitting.
-            // Weighted by user transactions when RANGE_PROOF_TX_GAS_WEIGHT > 0. MANTLE_CHANGES.md
-            // §3.15.
-            //
-            // A failed read only defers new ranges to the next pass. Propagating it would abort
-            // the whole iteration, skipping aggregation submission and `request_queued_proofs`.
-            let contract_submission_interval: u64 =
-                match self.contract_config.l2oo_contract.submissionInterval().call().await {
-                    Ok(interval) => interval.to::<u64>(),
-                    Err(e) => {
-                        ValidityGauge::TotalErrorCount.increment(1.0);
-                        warn!(
-                            error = ?e,
-                            "Could not read submissionInterval from the contract; no new range \
-                             requests this pass, the rest of the iteration continues."
-                        );
-                        return Ok(());
-                    }
-                };
+        let ranges_to_prove =
+            if self.requester_config.evm_gas_limit > 0 && disjoint_ranges.is_empty() {
+                // No gaps to fill: skip the contract read and block fetches below.
+                Vec::new()
+            } else if self.requester_config.evm_gas_limit > 0 {
+                // [MANTLE] Gas-based ranges never cross a submission checkpoint (latest proposed +
+                // k × the effective submission interval — the same value
+                // `create_aggregation_proofs` uses), so aggregations land on the same grid as with
+                // block-based splitting. Weighted by user transactions when
+                // RANGE_PROOF_TX_GAS_WEIGHT > 0. MANTLE_CHANGES.md §3.15.
+                //
+                // A failed read only defers new ranges to the next pass. Propagating it would abort
+                // the whole iteration, skipping aggregation submission and `request_queued_proofs`.
+                let contract_submission_interval: u64 =
+                    match self.contract_config.l2oo_contract.submissionInterval().call().await {
+                        Ok(interval) => interval.to::<u64>(),
+                        Err(e) => {
+                            ValidityGauge::TotalErrorCount.increment(1.0);
+                            warn!(
+                                error = ?e,
+                                "Could not read submissionInterval from the contract; no new range \
+                                 requests this pass, the rest of the iteration continues."
+                            );
+                            return Ok(());
+                        }
+                    };
 
-            // Use gas-based splitting
-            let mut all_block_infos = std::collections::HashMap::new();
-            for &Range { start, end } in &disjoint_ranges {
-                if start < end {
-                    let block_data = self
-                        .driver_config
-                        .fetcher
-                        .get_l2_block_data_range(start as u64, end as u64)
-                        .await?;
+                // Use gas-based splitting
+                let mut all_block_infos = std::collections::HashMap::new();
+                for &Range { start, end } in &disjoint_ranges {
+                    if start < end {
+                        let block_data = self
+                            .driver_config
+                            .fetcher
+                            .get_l2_block_data_range(start as u64, end as u64)
+                            .await?;
 
-                    for block_info in block_data {
-                        all_block_infos.insert(block_info.block_number as i64, block_info);
+                        for block_info in block_data {
+                            all_block_infos.insert(block_info.block_number as i64, block_info);
+                        }
                     }
                 }
-            }
 
-            let checkpoints = SubmissionCheckpoints {
-                base: latest_proposed_block_number as i64,
-                interval: contract_submission_interval
-                    .max(self.requester_config.submission_interval)
-                    as i64,
-                tip: finalized_block_number as i64,
+                let checkpoints = SubmissionCheckpoints {
+                    base: latest_proposed_block_number as i64,
+                    interval: contract_submission_interval
+                        .max(self.requester_config.submission_interval)
+                        as i64,
+                    tip: finalized_block_number as i64,
+                };
+                get_ranges_to_prove_by_weighted_gas(
+                    &disjoint_ranges,
+                    self.requester_config.evm_gas_limit,
+                    self.requester_config.tx_gas_weight,
+                    self.requester_config.range_proof_interval as i64,
+                    Some(checkpoints),
+                    &all_block_infos,
+                )?
+            } else {
+                // Use block-based splitting
+                get_ranges_to_prove_by_blocks(
+                    &disjoint_ranges,
+                    self.requester_config.range_proof_interval as i64,
+                )
             };
-            get_ranges_to_prove_by_weighted_gas(
-                &disjoint_ranges,
-                self.requester_config.evm_gas_limit,
-                self.requester_config.tx_gas_weight,
-                self.requester_config.range_proof_interval as i64,
-                Some(checkpoints),
-                &all_block_infos,
-            )?
-        } else {
-            // Use block-based splitting
-            get_ranges_to_prove_by_blocks(
-                &disjoint_ranges,
-                self.requester_config.range_proof_interval as i64,
-            )
-        };
 
         if ranges_to_prove.is_empty() {
             warn!("No range proof requests inserted into the database.")

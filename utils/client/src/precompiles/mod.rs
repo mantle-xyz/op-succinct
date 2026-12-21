@@ -1,23 +1,28 @@
-//! [`PrecompileProvider`] for FPVM-accelerated OP Stack precompiles.
+//! [`PrecompileProvider`] for the zkVM: op-evm2's precompiles with SP1 cycle tracking.
+//!
+//! [MANTLE] On evm2, kona's executor takes an `OpPrecompilesFactory` instead of an EVM factory.
+//! [`zkvm_op_precompiles`] returns exactly `op_evm2::op_precompiles(spec)` — the same addresses,
+//! gas, input limits and implementations, which kona-executor requires of every factory — wrapped
+//! only to print cycle-tracker markers around the accelerated precompiles. Acceleration itself
+//! comes from the SP1-patched crates in the workspace `[patch.crates-io]` (sha2, sha3,
+//! substrate-bn) and from [`CustomCrypto`], installed as evm2's crypto provider
+//! (ecrecover, P-256, KZG).
 
-use alloc::string::String;
+use alloc::vec::Vec;
 use alloy_primitives::Address;
-use op_revm::{precompiles::OpPrecompiles, OpSpecId};
-use revm::{
-    context::{Cfg, ContextTr},
-    context_interface::JournalTr,
-    handler::{precompile_output_to_interpreter_result, EthPrecompiles, PrecompileProvider},
-    interpreter::{CallInput, CallInputs, InterpreterResult},
-    primitives::AddressSet,
+use evm2::{
+    evm::{
+        precompile::{PrecompileOutput, PrecompileProvider},
+        Evm, PrewarmSet,
+    },
+    interpreter::{GasTracker, Message},
+    precompiles::{MovePrecompileError, PrecompileId},
+    PrecompileError, Precompiles,
 };
-#[cfg(any(test, target_os = "zkvm"))]
-use revm_precompile::PrecompileId;
+use op_evm2::{op_precompiles, OpEvmTypes, OpSpecId};
 
 mod custom;
 pub use custom::CustomCrypto;
-
-mod factory;
-pub use factory::ZkvmOpEvmFactory;
 
 /// Tracker names for accelerated precompiles.
 /// These names are used in cycle-tracker-report events and must match
@@ -50,7 +55,6 @@ pub mod cycle_tracker {
 
 /// Get the cycle tracker name for a precompile by its ID.
 /// Returns None if the precompile is not accelerated/tracked.
-#[cfg(any(test, target_os = "zkvm"))]
 #[inline]
 fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
     match id {
@@ -64,618 +68,290 @@ fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
     }
 }
 
-/// The ZKVM-cycle-tracking precompiles.
+/// The precompiles of `spec` for the zkVM: [`op_precompiles`] with cycle tracking.
+///
+/// This is the `OpPrecompilesFactory` passed to kona's executor.
+pub fn zkvm_op_precompiles(spec: OpSpecId) -> OpZkvmPrecompiles {
+    OpZkvmPrecompiles::new(op_precompiles(spec))
+}
+
+/// op-evm2's precompiles, unchanged, with cycle-tracker markers around the tracked ones.
 #[derive(Debug)]
 pub struct OpZkvmPrecompiles {
-    /// The default [`EthPrecompiles`] provider.
-    inner: EthPrecompiles,
-    /// The [`OpSpecId`] of the precompiles.
-    spec: OpSpecId,
+    inner: Precompiles<OpEvmTypes>,
+    /// Address of each tracked precompile and its tracker name. Rebuilt after
+    /// [`PrecompileProvider::move_precompiles`], which can relocate them.
+    tracked: Vec<(Address, &'static str)>,
 }
 
 impl OpZkvmPrecompiles {
-    /// Create a new precompile provider with the given [`OpSpecId`].
-    #[inline]
-    pub fn new_with_spec(spec: OpSpecId) -> Self {
-        let precompiles = OpPrecompiles::new_with_spec(spec).precompiles();
+    fn new(inner: Precompiles<OpEvmTypes>) -> Self {
+        let mut this = Self { inner, tracked: Vec::new() };
+        this.refresh_tracked();
+        this
+    }
 
-        Self { inner: EthPrecompiles { precompiles, spec: spec.into_eth_spec() }, spec }
+    fn refresh_tracked(&mut self) {
+        self.tracked = self
+            .inner
+            .precompile_ids()
+            .into_iter()
+            .filter_map(|(address, id)| Some((address, get_precompile_tracker_name(&id)?)))
+            .collect();
+    }
+
+    #[inline]
+    fn tracker_name(&self, address: &Address) -> Option<&'static str> {
+        self.tracked.iter().find(|(a, _)| a == address).map(|(_, name)| *name)
     }
 }
 
-impl<CTX> PrecompileProvider<CTX> for OpZkvmPrecompiles
-where
-    CTX: ContextTr<Cfg: Cfg<Spec = OpSpecId>>,
-{
-    type Output = InterpreterResult;
-
+impl PrecompileProvider<OpEvmTypes> for OpZkvmPrecompiles {
     #[inline]
-    fn set_spec(&mut self, spec: <CTX::Cfg as Cfg>::Spec) -> bool {
-        if spec == self.spec {
-            return false;
-        }
-        *self = Self::new_with_spec(spec);
-        true
-    }
-
-    // NOTE: This `run` mirrors the canonical `EthPrecompiles::run` in
-    // revm-handler v41.0.0 / op-revm v20.0.0, with cycle-tracker prints
-    // wrapped around `precompile.execute()` for the zkVM target. Keep the
-    // body in sync when bumping revm-handler / op-revm — see
-    // https://github.com/bluealloy/revm/blob/main/crates/handler/src/precompile_provider.rs
-    #[inline]
-    fn run(
-        &mut self,
-        context: &mut CTX,
-        inputs: &CallInputs,
-    ) -> Result<Option<Self::Output>, String> {
-        // Bail before materializing input bytes when the call is not to a
-        // precompile; this mirrors canonical revm and keeps the
-        // non-precompile call path cheap in the zkVM.
-        let Some(precompile) = self.inner.precompiles.get(&inputs.bytecode_address) else {
-            return Ok(None);
-        };
-
-        // Track cycles for accelerated precompiles. zkVM acceleration comes
-        // from patched crypto crates ([patch.crates-io] in workspace
-        // Cargo.toml); the wrapper only adds cycle-tracker prints.
-        #[cfg(target_os = "zkvm")]
-        let tracker_name = get_precompile_tracker_name(precompile.id());
-
-        use revm::context::LocalContextTr;
-        let exec_result = {
-            // SP1 program builds pull in `winnow`, which implements
-            // `AsRef<{BStr,Bytes}> for [u8]`, making `r.as_ref()` ambiguous
-            // in the riscv32 target. `Option::as_deref` is unambiguous
-            // because it knows the `Deref::Target = [u8]`, so we keep this
-            // shape rather than the literal canonical revm form.
-            let shared_buffer;
-            let input_bytes = match &inputs.input {
-                CallInput::SharedBuffer(range) => {
-                    shared_buffer = context.local().shared_memory_buffer_slice(range.clone());
-                    shared_buffer.as_deref().unwrap_or(&[])
-                }
-                CallInput::Bytes(bytes) => bytes.0.iter().as_slice(),
-            };
-
-            #[cfg(target_os = "zkvm")]
-            if let Some(name) = tracker_name {
-                println!("cycle-tracker-report-start: precompile-{}", name);
-            }
-
-            let exec_result = precompile.execute(input_bytes, inputs.gas_limit, inputs.reservoir);
-
-            #[cfg(target_os = "zkvm")]
-            if let Some(name) = tracker_name {
-                println!("cycle-tracker-report-end: precompile-{}", name);
-            }
-
-            exec_result
-        };
-
-        // Only `PrecompileError::{Fatal, FatalAny}` come back as `Err`; all
-        // non-fatal halts (OOG, invalid input) are carried inside the
-        // `PrecompileOutput`'s `status` and mapped below.
-        let output = exec_result.map_err(|e| e.to_string())?;
-
-        // If this is a top-level precompile call (depth == 1), persist the
-        // halt message into the local context so it can be returned as output
-        // in the final result. Only do this for non-OOG halts.
-        if let Some(halt_reason) = output.halt_reason() {
-            if !halt_reason.is_oog() && context.journal().depth() == 1 {
-                context.local_mut().set_precompile_error_context(halt_reason.to_string());
-            }
-        }
-
-        let result = precompile_output_to_interpreter_result(output, inputs.gas_limit);
-        Ok(Some(result))
+    fn addresses(&self) -> Vec<Address> {
+        self.inner.addresses()
     }
 
     #[inline]
-    fn warm_addresses(&self) -> &AddressSet {
-        self.inner.warm_addresses()
+    fn warm_addresses(&self, warm: &mut PrewarmSet) {
+        self.inner.warm_addresses(warm)
+    }
+
+    #[inline]
+    fn precompile_ids(&self) -> Vec<(Address, PrecompileId)> {
+        self.inner.precompile_ids()
     }
 
     #[inline]
     fn contains(&self, address: &Address) -> bool {
         self.inner.contains(address)
     }
+
+    fn move_precompiles(
+        &mut self,
+        moves: &[(Address, Address)],
+    ) -> Result<(), MovePrecompileError> {
+        self.inner.move_precompiles(moves)?;
+        self.refresh_tracked();
+        Ok(())
+    }
+
+    #[inline]
+    fn execute(
+        &mut self,
+        evm: &mut Evm<'_, OpEvmTypes>,
+        message: &Message<OpEvmTypes>,
+        gas: &mut GasTracker,
+    ) -> Option<Result<PrecompileOutput, PrecompileError>> {
+        let name = self.tracker_name(&message.call_target);
+        if let Some(name) = name {
+            cycle_tracker_start(name);
+        }
+        let result = self.inner.execute(evm, message, gas);
+        if let Some(name) = name {
+            cycle_tracker_end(name);
+        }
+        result
+    }
+}
+
+#[inline]
+fn cycle_tracker_start(_name: &str) {
+    #[cfg(target_os = "zkvm")]
+    println!("cycle-tracker-report-start: {}{}", cycle_tracker::PREFIX, _name);
+}
+
+#[inline]
+fn cycle_tracker_end(_name: &str) {
+    #[cfg(target_os = "zkvm")]
+    println!("cycle-tracker-report-end: {}{}", cycle_tracker::PREFIX, _name);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec::Vec;
-    use alloy_primitives::{Bytes, B256, U256};
-    use op_revm::{precompiles::bn254_pair, DefaultOp as _, OpContext};
-    use revm::{
-        bytecode::Bytecode,
-        context::LocalContextTr as _,
-        database::EmptyDB,
-        handler::PrecompileProvider,
-        interpreter::{CallInput, CallScheme, CallValue, InstructionResult},
-        Context,
-    };
-    use revm_precompile::{bn254, kzg_point_evaluation, secp256k1, secp256r1, PrecompileId};
+    use alloc::format;
 
-    type TestContext = OpContext<EmptyDB>;
-
-    const ALL_OP_SPECS: [OpSpecId; 13] = [
-        OpSpecId::BEDROCK,
-        OpSpecId::REGOLITH,
-        OpSpecId::CANYON,
-        OpSpecId::ECOTONE,
-        OpSpecId::FJORD,
-        OpSpecId::GRANITE,
-        OpSpecId::HOLOCENE,
-        OpSpecId::ISTHMUS,
-        OpSpecId::JOVIAN,
-        OpSpecId::KARST,
-        OpSpecId::LAGOON,
-        // [MANTLE] Mantle's own forks, absent upstream.
-        OpSpecId::OSAKA,
-        OpSpecId::ARSIA,
-    ];
-
-    // Compile-time guard: a new `OpSpecId` variant must be added to
-    // `ALL_OP_SPECS` (and to the parity / regression tests below). The
-    // exhaustive match here will fail to compile until the new variant is
-    // wired in.
-    #[allow(dead_code)]
-    fn _assert_all_op_specs_covered(spec: OpSpecId) {
-        match spec {
-            OpSpecId::BEDROCK |
-            OpSpecId::REGOLITH |
-            OpSpecId::CANYON |
-            OpSpecId::ECOTONE |
-            OpSpecId::FJORD |
-            OpSpecId::GRANITE |
-            OpSpecId::HOLOCENE |
-            OpSpecId::ISTHMUS |
-            OpSpecId::JOVIAN |
-            OpSpecId::KARST |
-            OpSpecId::LAGOON |
-            OpSpecId::OSAKA |
-            OpSpecId::ARSIA => {}
+    /// The factory is part of consensus: for every spec, the zkVM precompiles must be exactly
+    /// op-evm2's set (same addresses and identifiers). This guards against `zkvm_op_precompiles`
+    /// building its own set; execution is compared separately below.
+    #[test]
+    fn test_zkvm_precompiles_match_op_evm2_for_every_spec() {
+        for spec in OpSpecId::ALL {
+            let mut ours = zkvm_op_precompiles(spec).precompile_ids();
+            let mut canonical = op_precompiles(spec).precompile_ids();
+            ours.sort_by_key(|(a, _)| *a);
+            canonical.sort_by_key(|(a, _)| *a);
+            assert_eq!(ours, canonical, "{spec:?}");
+            assert_eq!(
+                zkvm_op_precompiles(spec).addresses().len(),
+                op_precompiles(spec).addresses().len(),
+                "{spec:?}"
+            );
         }
     }
 
-    /// Creates a [`CallInputs`] with `bytecode_address` set to the given address
-    /// and `target_address` set to zero, simulating a DELEGATECALL scenario.
-    fn create_call_inputs(address: Address, input: Bytes, gas_limit: u64) -> CallInputs {
-        CallInputs {
-            input: CallInput::Bytes(input),
-            gas_limit,
-            // [MANTLE] revm 38 added the EIP-8037 reservoir + replaced known_bytecode's
-            // Option with a (hash, Bytecode) tuple; revm 41 added
-            // charged_new_account_state_gas. The defaults below preserve the
-            // "no known bytecode" semantics the test previously expressed via `None`.
-            reservoir: 0,
-            charged_new_account_state_gas: false,
-            bytecode_address: address,
-            target_address: Address::ZERO, // Simulates DELEGATECALL context
-            caller: Address::ZERO,
-            value: CallValue::Transfer(U256::ZERO),
-            scheme: CallScheme::Call,
-            is_static: false,
-            return_memory_offset: 0..0,
-            known_bytecode: (B256::ZERO, Bytecode::default()),
+    /// Runs one call to `target` on op-evm2 with the precompiles built by `precompiles`, and
+    /// reduces the result to what a block commits to: status, output and gas used.
+    fn call_precompile<P: PrecompileProvider<OpEvmTypes>>(
+        spec: OpSpecId,
+        precompiles: impl FnOnce(OpSpecId) -> P,
+        target: Address,
+        input: &[u8],
+        gas_limit: u64,
+    ) -> alloc::string::String {
+        use alloy_consensus::{transaction::Recovered, TxLegacy};
+        use alloy_primitives::{Bytes, TxKind, U256};
+        use evm2::{env::BlockEnv, evm::InMemoryDB, EvmFeatures};
+        use op_evm2::{op_evm, OpTx, OpTypedTx, OpVersion};
+
+        let mut version = OpVersion::new(spec, 5000);
+        let features = &mut version.version_mut().features;
+        for feature in [
+            EvmFeatures::BALANCE_CHECK,
+            EvmFeatures::FEE_CHARGE,
+            EvmFeatures::NONCE_CHECK,
+            EvmFeatures::BASE_FEE_CHECK,
+            EvmFeatures::BLOCK_GAS_LIMIT_CHECK,
+        ] {
+            features.set(feature, false);
         }
-    }
-
-    fn create_test_context() -> TestContext {
-        Context::op().with_db(EmptyDB::new())
-    }
-
-    fn run_op_precompile(
-        spec: OpSpecId,
-        call_inputs: &CallInputs,
-    ) -> Result<Option<InterpreterResult>, String> {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpPrecompiles::new_with_spec(spec);
-        precompiles.run(&mut ctx, call_inputs)
-    }
-
-    fn run_zkvm_precompile(
-        spec: OpSpecId,
-        call_inputs: &CallInputs,
-    ) -> Result<Option<InterpreterResult>, String> {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(spec);
-        precompiles.run(&mut ctx, call_inputs)
-    }
-
-    fn run_op_precompile_with_top_level_error_context(
-        spec: OpSpecId,
-        call_inputs: &CallInputs,
-    ) -> (Result<Option<InterpreterResult>, String>, Option<String>) {
-        let mut ctx = create_test_context();
-        let checkpoint = ctx.journal_mut().checkpoint();
-        let mut precompiles = OpPrecompiles::new_with_spec(spec);
-        let result = precompiles.run(&mut ctx, call_inputs);
-        let error_context = ctx.local_mut().take_precompile_error_context();
-        ctx.journal_mut().checkpoint_revert(checkpoint);
-        (result, error_context)
-    }
-
-    fn run_zkvm_precompile_with_top_level_error_context(
-        spec: OpSpecId,
-        call_inputs: &CallInputs,
-    ) -> (Result<Option<InterpreterResult>, String>, Option<String>) {
-        let mut ctx = create_test_context();
-        let checkpoint = ctx.journal_mut().checkpoint();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(spec);
-        let result = precompiles.run(&mut ctx, call_inputs);
-        let error_context = ctx.local_mut().take_precompile_error_context();
-        ctx.journal_mut().checkpoint_revert(checkpoint);
-        (result, error_context)
-    }
-
-    fn assert_run_matches_op_revm(spec: OpSpecId, address: Address, input: Bytes, gas_limit: u64) {
-        let call_inputs = create_call_inputs(address, input, gas_limit);
-        let op_result = run_op_precompile(spec, &call_inputs);
-        let zkvm_result = run_zkvm_precompile(spec, &call_inputs);
-
-        assert_eq!(
-            zkvm_result, op_result,
-            "ZKVM precompile execution must match canonical OP execution for {spec:?} at {address:?}",
-        );
-    }
-
-    // ===== Precompile Provider Functional Tests =====
-
-    /// Test that precompiles are looked up by `bytecode_address`, not `target_address`.
-    /// This is critical for DELEGATECALL scenarios where these addresses differ.
-    #[test]
-    fn test_precompile_lookup_uses_bytecode_address() {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(OpSpecId::BEDROCK);
-
-        // SHA256 precompile at address 0x02
-        let sha256_addr = revm::precompile::u64_to_address(2);
-
-        // Create inputs where bytecode_address != target_address (DELEGATECALL scenario)
-        let call_inputs = create_call_inputs(sha256_addr, Bytes::from_static(b"test"), u64::MAX);
-
-        // Verify target_address is different from bytecode_address
-        assert_ne!(call_inputs.bytecode_address, call_inputs.target_address);
-
-        // Should find the precompile via bytecode_address
-        let result = precompiles.run(&mut ctx, &call_inputs).unwrap();
-        assert!(result.is_some(), "Precompile should be found via bytecode_address");
-
-        let interpreter_result = result.unwrap();
-        assert_eq!(interpreter_result.result, InstructionResult::Return);
-        assert!(!interpreter_result.output.is_empty());
-    }
-
-    /// Test that a non-existent precompile returns None.
-    #[test]
-    fn test_run_nonexistent_precompile() {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(OpSpecId::BEDROCK);
-
-        let fake_addr = Address::from_slice(&[0xFFu8; 20]);
-        let call_inputs = create_call_inputs(fake_addr, Bytes::new(), u64::MAX);
-
-        let result = precompiles.run(&mut ctx, &call_inputs).unwrap();
-        assert!(result.is_none());
-    }
-
-    /// Test out-of-gas handling for precompiles.
-    #[test]
-    fn test_run_out_of_gas() {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(OpSpecId::BEDROCK);
-
-        let sha256_addr = revm::precompile::u64_to_address(2);
-        let call_inputs = create_call_inputs(sha256_addr, Bytes::from_static(b"test"), 0);
-
-        let result = precompiles.run(&mut ctx, &call_inputs).unwrap();
-        assert!(result.is_some());
-
-        let interpreter_result = result.unwrap();
-        assert_eq!(interpreter_result.result, InstructionResult::PrecompileOOG);
-    }
-
-    /// Test SharedBuffer input handling.
-    #[test]
-    fn test_run_with_shared_buffer_empty() {
-        let mut ctx = create_test_context();
-        let mut precompiles = OpZkvmPrecompiles::new_with_spec(OpSpecId::BEDROCK);
-
-        let sha256_addr = revm::precompile::u64_to_address(2);
-        let call_inputs = CallInputs {
-            input: CallInput::SharedBuffer(0..0),
-            gas_limit: u64::MAX,
-            // [MANTLE] revm 38/41: see create_call_inputs() for reservoir /
-            // charged_new_account_state_gas / known_bytecode rationale.
-            reservoir: 0,
-            charged_new_account_state_gas: false,
-            bytecode_address: sha256_addr,
-            target_address: Address::ZERO,
-            caller: Address::ZERO,
-            value: CallValue::Transfer(U256::ZERO),
-            scheme: CallScheme::Call,
-            is_static: false,
-            return_memory_offset: 0..0,
-            known_bytecode: (B256::ZERO, Bytecode::default()),
+        let block = BlockEnv::<OpEvmTypes> {
+            gas_limit: U256::from(30_000_000u64),
+            blob_basefee: U256::from(1),
+            ..Default::default()
         };
-
-        let result = precompiles.run(&mut ctx, &call_inputs).unwrap();
-        assert!(result.is_some());
-    }
-
-    // ===== Cycle Tracker Name Tests =====
-
-    #[test]
-    fn test_precompile_tracker_name_bn_add() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::Bn254Add),
-            Some(cycle_tracker::names::BN_ADD)
+        let mut db = InMemoryDB::default();
+        let mut evm = op_evm(version, block, &mut db, precompiles);
+        let tx = TxLegacy {
+            to: TxKind::Call(target),
+            gas_limit,
+            input: Bytes::copy_from_slice(input),
+            ..Default::default()
+        };
+        let tx = Recovered::new_unchecked(
+            OpTx::new(OpTypedTx::Legacy(tx), Bytes::new()),
+            Address::repeat_byte(0xca),
         );
+        let outcome = match evm.transact(&tx) {
+            Ok(executed) => {
+                let result = executed.detach().result;
+                format!(
+                    "status={} stop={:?} gas_used={} output={}",
+                    result.status,
+                    result.stop,
+                    result.tx_gas_used(),
+                    result.output
+                )
+            }
+            Err(error) => format!("error={error:?}"),
+        };
+        outcome
     }
 
+    /// The wrapper only adds cycle-tracker markers: running any precompile through it must give
+    /// the same status, output and gas as op-evm2's own precompiles, including failures and
+    /// out-of-gas.
     #[test]
-    fn test_precompile_tracker_name_bn_mul() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::Bn254Mul),
-            Some(cycle_tracker::names::BN_MUL)
-        );
+    fn test_zkvm_precompile_execution_matches_op_evm2() {
+        let mut long = [0u8; 256];
+        for (i, b) in long.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        let inputs: [&[u8]; 4] = [&[], &long[..32], &long[..128], &long];
+        let (mut succeeded, mut failed) = (0, 0);
+        for spec in [OpSpecId::BEDROCK, OpSpecId::ARSIA] {
+            for (address, id) in op_precompiles(spec).precompile_ids() {
+                for input in inputs {
+                    // Enough gas for every precompile on these inputs; and just above the
+                    // transaction's intrinsic cost (40 per byte covers both the calldata cost and
+                    // the EIP-7623 floor), which leaves too little for most precompiles.
+                    let tight = 21_000 + 40 * input.len() as u64 + 50;
+                    for gas_limit in [1_000_000, tight] {
+                        let ours =
+                            call_precompile(spec, zkvm_op_precompiles, address, input, gas_limit);
+                        let canonical =
+                            call_precompile(spec, op_precompiles, address, input, gas_limit);
+                        assert_eq!(
+                            ours,
+                            canonical,
+                            "{spec:?} {id:?} input len {} gas {gas_limit}",
+                            input.len()
+                        );
+                        assert!(!ours.starts_with("error="), "transaction rejected: {ours}");
+                        if ours.starts_with("status=true") {
+                            succeeded += 1;
+                        } else {
+                            failed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // The comparison covers both successful calls and failing ones (bad input, out of gas).
+        assert!(succeeded > 0 && failed > 0, "succeeded {succeeded}, failed {failed}");
     }
 
+    /// Each accelerated precompile maps to its own tracker name: a swapped arm would still
+    /// compile and run, but would misattribute cycles in the cost estimator and the proposer's
+    /// per-precompile stats.
     #[test]
-    fn test_precompile_tracker_name_bn_pair() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::Bn254Pairing),
-            Some(cycle_tracker::names::BN_PAIR)
-        );
+    fn test_precompile_tracker_names() {
+        for (id, name) in [
+            (PrecompileId::Bn254Add, cycle_tracker::names::BN_ADD),
+            (PrecompileId::Bn254Mul, cycle_tracker::names::BN_MUL),
+            (PrecompileId::Bn254Pairing, cycle_tracker::names::BN_PAIR),
+            (PrecompileId::EcRec, cycle_tracker::names::EC_RECOVER),
+            (PrecompileId::P256Verify, cycle_tracker::names::P256_VERIFY),
+            (PrecompileId::KzgPointEvaluation, cycle_tracker::names::KZG_EVAL),
+        ] {
+            assert_eq!(get_precompile_tracker_name(&id), Some(name), "{id:?}");
+        }
     }
 
+    /// On Arsia every accelerated precompile is present, and its address carries its tracker
+    /// name.
     #[test]
-    fn test_precompile_tracker_name_ecrecover() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::EcRec),
-            Some(cycle_tracker::names::EC_RECOVER)
-        );
-    }
-
-    #[test]
-    fn test_precompile_tracker_name_p256verify() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::P256Verify),
-            Some(cycle_tracker::names::P256_VERIFY)
-        );
-    }
-
-    #[test]
-    fn test_precompile_tracker_name_kzg_eval() {
-        assert_eq!(
-            get_precompile_tracker_name(&PrecompileId::KzgPointEvaluation),
-            Some(cycle_tracker::names::KZG_EVAL)
-        );
-    }
-
-    #[test]
-    fn test_unknown_precompile_returns_none() {
-        // SHA256 is a precompile but not accelerated/tracked
-        assert_eq!(get_precompile_tracker_name(&PrecompileId::Sha256), None);
-        assert_eq!(get_precompile_tracker_name(&PrecompileId::Identity), None);
-    }
-
-    // ===== Consistency Tests =====
-
-    #[test]
-    fn test_tracked_precompile_ids_have_tracker_names() {
-        let tracked_ids = [
+    fn test_tracked_precompiles_have_tracker_names() {
+        let precompiles = zkvm_op_precompiles(OpSpecId::ARSIA);
+        for (address, id) in precompiles.precompile_ids() {
+            assert_eq!(precompiles.tracker_name(&address), get_precompile_tracker_name(&id));
+        }
+        for id in [
             PrecompileId::Bn254Add,
             PrecompileId::Bn254Mul,
             PrecompileId::Bn254Pairing,
             PrecompileId::EcRec,
             PrecompileId::P256Verify,
             PrecompileId::KzgPointEvaluation,
-        ];
-
-        for id in &tracked_ids {
-            let tracker = get_precompile_tracker_name(id);
-            assert!(tracker.is_some(), "Precompile {id:?} is missing a cycle tracker name",);
-        }
-    }
-
-    #[test]
-    fn test_canonical_tracked_precompile_addresses_keep_tracked_ids() {
-        let tracked_precompiles = [
-            (bn254::add::ADDRESS, PrecompileId::Bn254Add),
-            (bn254::mul::ADDRESS, PrecompileId::Bn254Mul),
-            (bn254::pair::ADDRESS, PrecompileId::Bn254Pairing),
-            (*secp256k1::ECRECOVER.address(), PrecompileId::EcRec),
-            (*secp256r1::P256VERIFY.address(), PrecompileId::P256Verify),
-            (kzg_point_evaluation::ADDRESS, PrecompileId::KzgPointEvaluation),
-        ];
-
-        for spec in ALL_OP_SPECS {
-            let op_precompiles = OpPrecompiles::new_with_spec(spec);
-
-            for (address, expected_id) in &tracked_precompiles {
-                let Some(precompile) = op_precompiles.precompiles().get(address) else {
-                    continue;
-                };
-
-                assert_eq!(
-                    precompile.id(),
-                    expected_id,
-                    "Canonical OP precompile at {address:?} for {spec:?} must keep its tracked ID",
-                );
-                assert!(
-                    get_precompile_tracker_name(precompile.id()).is_some(),
-                    "Canonical OP precompile {:?} at {address:?} for {spec:?} is missing a cycle tracker name",
-                    precompile.id(),
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_zkvm_precompiles_match_op_revm_precompiles() {
-        for spec in ALL_OP_SPECS {
-            let op_precompiles = OpPrecompiles::new_with_spec(spec);
-            let zkvm_precompiles = OpZkvmPrecompiles::new_with_spec(spec);
-
-            let op_addresses =
-                <OpPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(&op_precompiles);
-            let zkvm_addresses =
-                <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(
-                    &zkvm_precompiles,
-                );
-
-            assert_eq!(
-                zkvm_addresses.len(),
-                op_addresses.len(),
-                "ZKVM and canonical OP precompile counts must match for {spec:?}",
-            );
-
-            for address in op_addresses {
-                assert!(
-                    <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::contains(
-                        &zkvm_precompiles,
-                        address,
-                    ),
-                    "ZKVM precompiles missing canonical OP precompile {address:?} for {spec:?}",
-                );
-            }
-
-            for address in zkvm_addresses {
-                assert!(
-                    <OpPrecompiles as PrecompileProvider<TestContext>>::contains(
-                        &op_precompiles,
-                        address,
-                    ),
-                    "ZKVM precompiles contain non-canonical OP precompile {address:?} for {spec:?}",
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_zkvm_precompile_execution_matches_op_revm() {
-        for spec in ALL_OP_SPECS {
-            let op_precompiles = OpPrecompiles::new_with_spec(spec);
-            let op_addresses: Vec<_> =
-                <OpPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(&op_precompiles)
-                    .iter()
-                    .copied()
-                    .collect();
-
-            for address in op_addresses {
-                assert_run_matches_op_revm(spec, address, Bytes::new(), u64::MAX);
-                assert_run_matches_op_revm(spec, address, Bytes::new(), 0);
-            }
-        }
-    }
-
-    #[test]
-    fn test_top_level_precompile_error_context_matches_op_revm() {
-        let call_inputs = create_call_inputs(kzg_point_evaluation::ADDRESS, Bytes::new(), u64::MAX);
-
-        let (op_result, op_error_context) =
-            run_op_precompile_with_top_level_error_context(OpSpecId::ECOTONE, &call_inputs);
-        let (zkvm_result, zkvm_error_context) =
-            run_zkvm_precompile_with_top_level_error_context(OpSpecId::ECOTONE, &call_inputs);
-
-        assert_eq!(
-            zkvm_result, op_result,
-            "ZKVM KZG error result must match canonical OP precompile behavior",
-        );
-        assert_eq!(
-            zkvm_error_context, op_error_context,
-            "ZKVM KZG top-level error context must match canonical OP precompile behavior",
-        );
-        assert!(
-            zkvm_error_context.is_some(),
-            "Invalid KZG input should set top-level precompile error context",
-        );
-    }
-
-    /// Smallest `PAIR_ELEMENT_LEN`-aligned input length strictly greater
-    /// than `max`, so `bn254::run_pair`'s modulo check does not fire first
-    /// and the wrapper specifically exercises the per-fork cap check.
-    const fn oversized_aligned_pair_input_len(max: usize) -> usize {
-        (max / bn254::PAIR_ELEMENT_LEN + 1) * bn254::PAIR_ELEMENT_LEN
-    }
-
-    #[test]
-    fn test_jovian_family_uses_canonical_bn254_pairing_limits() {
-        // [MANTLE] Mantle's op-revm reroutes OSAKA/ARSIA away from the jovian() precompiles to
-        // the plain eth set (op-geth PrecompiledContractsMantleSkadi parity), so they accept
-        // oversized inputs via the standard bn254::run_pair path and are excluded here. The
-        // three specs below route exactly as upstream does — JOVIAN to jovian(), KARST/LAGOON
-        // to karst() — so this matches upstream v3.14.0's spec list.
-        for spec in [OpSpecId::JOVIAN, OpSpecId::KARST, OpSpecId::LAGOON] {
-            let oversized_pairing_input =
-                vec![0; oversized_aligned_pair_input_len(bn254_pair::JOVIAN_MAX_INPUT_SIZE)];
-            let call_inputs =
-                create_call_inputs(bn254::pair::ADDRESS, oversized_pairing_input.into(), u64::MAX);
-
-            let op_result = run_op_precompile(spec, &call_inputs);
-            let zkvm_result = run_zkvm_precompile(spec, &call_inputs);
-
-            assert_eq!(
-                zkvm_result, op_result,
-                "{spec:?} BN254 pairing behavior must match canonical OP precompile behavior",
-            );
-
-            let result = zkvm_result.unwrap().expect("BN254 pairing precompile must exist");
-
-            assert_eq!(
-                result.result,
-                InstructionResult::PrecompileError,
-                "{spec:?} must use canonical Jovian BN254 pairing limits",
-            );
-        }
-    }
-
-    /// Direct regression test for the headline bug: under the old
-    /// ISTANBUL overlay, BN254 pairing accepted arbitrary input length on
-    /// Granite/Holocene/Isthmus. Canonical Granite caps input at
-    /// `GRANITE_MAX_INPUT_SIZE`; the wrapper must enforce the same cap.
-    /// Input length is aligned to `PAIR_ELEMENT_LEN` so the test
-    /// distinguishes the cap from `bn254::run_pair`'s modulo check.
-    ///
-    /// [MANTLE] ISTHMUS is the exception. Mantle maps its whole pre-Limb era onto
-    /// `OpSpecId::ISTHMUS`, and mantle-v2's op-revm builds that set from `fjord()`
-    /// with the *unrestricted* Istanbul pairing, to match op-geth's
-    /// `PrecompiledContractsMantleSkadi` (see `isthmus()` in mantle-v2
-    /// `rust/op-revm/src/precompiles.rs`). Upstream's assertion that ISTHMUS is
-    /// capped is OP Stack consensus, not Mantle's. The invariant that matters for
-    /// soundness — the zkVM wrapper agrees with canonical op-revm — is asserted
-    /// for every spec, ISTHMUS included.
-    #[test]
-    fn test_granite_family_uses_canonical_bn254_pairing_limits() {
-        for (spec, expected) in [
-            (OpSpecId::GRANITE, InstructionResult::PrecompileError),
-            (OpSpecId::HOLOCENE, InstructionResult::PrecompileError),
-            (OpSpecId::ISTHMUS, InstructionResult::Return),
         ] {
-            let oversized_pairing_input =
-                vec![0; oversized_aligned_pair_input_len(bn254_pair::GRANITE_MAX_INPUT_SIZE)];
-            let call_inputs =
-                create_call_inputs(bn254::pair::ADDRESS, oversized_pairing_input.into(), u64::MAX);
-
-            let op_result = run_op_precompile(spec, &call_inputs);
-            let zkvm_result = run_zkvm_precompile(spec, &call_inputs);
-
-            assert_eq!(
-                zkvm_result, op_result,
-                "{spec:?} BN254 pairing behavior must match canonical OP precompile behavior",
-            );
-
-            let result = zkvm_result.unwrap().expect("BN254 pairing precompile must exist");
-
-            assert_eq!(
-                result.result, expected,
-                "{spec:?} BN254 pairing input-size limit does not match Mantle consensus",
+            assert!(
+                precompiles.precompile_ids().iter().any(|(_, i)| *i == id),
+                "{id:?} missing on Arsia"
             );
         }
+    }
+
+    #[test]
+    fn test_unknown_precompile_returns_none() {
+        assert_eq!(get_precompile_tracker_name(&PrecompileId::Sha256), None);
+        assert_eq!(get_precompile_tracker_name(&PrecompileId::Blake2F), None);
+        let precompiles = zkvm_op_precompiles(OpSpecId::ARSIA);
+        assert_eq!(precompiles.tracker_name(&Address::repeat_byte(0xab)), None);
+    }
+
+    #[test]
+    fn test_moved_precompile_keeps_its_tracker_name() {
+        let mut precompiles = zkvm_op_precompiles(OpSpecId::ARSIA);
+        let (from, _) = precompiles
+            .precompile_ids()
+            .into_iter()
+            .find(|(_, id)| *id == PrecompileId::EcRec)
+            .unwrap();
+        let to = Address::repeat_byte(0x42);
+        precompiles.move_precompiles(&[(from, to)]).unwrap();
+        assert_eq!(precompiles.tracker_name(&to), Some(cycle_tracker::names::EC_RECOVER));
+        assert_eq!(precompiles.tracker_name(&from), None);
     }
 
     #[test]

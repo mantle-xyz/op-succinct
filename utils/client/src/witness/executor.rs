@@ -1,6 +1,5 @@
 use std::{fmt::Debug, sync::Arc};
 
-use alloy_op_evm::{block::OpAlloyReceiptBuilder, post_exec::PostExecEvmFactoryAdapter};
 use alloy_primitives::Sealed;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -21,12 +20,13 @@ use kona_proof::{
     sync::new_oracle_pipeline_cursor,
     BootInfo, FlushableCache,
 };
+use op_evm2::OpSpecId;
 use spin::RwLock;
 use tracing::info;
 
 use crate::{
     client::fetch_safe_head_hash,
-    precompiles::{CustomCrypto, ZkvmOpEvmFactory},
+    precompiles::{zkvm_op_precompiles, CustomCrypto, OpZkvmPrecompiles},
 };
 
 struct CycleTrackingMetrics;
@@ -141,26 +141,28 @@ pub trait WitnessExecutor {
         DP: DriverPipeline<P> + Send + Sync + Debug,
         P: Pipeline + SignalReceiver + Send + Sync + Debug,
     {
-        // Install custom crypto provider for KZG point evaluation precompile
-        revm::precompile::install_crypto(CustomCrypto::default());
+        // [MANTLE] evm2 computes precompiles through a process-wide crypto provider. Install ours
+        // (SP1-accelerated ecrecover / P-256, kzg-rs KZG) before any EVM runs; see
+        // precompiles/custom.rs. `false` means one is already set: in the guest that cannot happen
+        // (this runs once, first); on a host that runs several programs it is the same provider.
+        if !evm2::install_crypto(CustomCrypto::default()) {
+            tracing::debug!("evm2 crypto provider was already installed");
+        }
 
         let boot_clone = boot.clone();
 
         let rollup_config = Arc::new(boot.rollup_config);
 
-        // [MANTLE] Wrap with PostExecEvmFactoryAdapter so the resulting OpBlockExecutorFactory
-        // satisfies BlockExecutorFactory (only PostExecEvmFactoryAdapter<F> and OpEvmFactory<Tx>
-        // are accepted by mantle-v2's alloy-op-evm).
-        // [MANTLE] kona v1.7.0 made the receipt builder a caller-supplied parameter (it was
-        // hardcoded to OpAlloyReceiptBuilder inside StatelessL2Builder before). OP Stack chains
-        // pass OpAlloyReceiptBuilder; only chains with a different receipt envelope (e.g. Celo's
-        // CIP-64) supply their own, so this preserves the previous behaviour exactly.
+        // [MANTLE] On evm2 (mantle-v2 dev/eip-8141) kona's executor takes the precompiles of each
+        // spec instead of an EVM factory, and its receipts are always op-evm2's `OpReceipt`.
+        // `zkvm_op_precompiles` is op-evm2's set with cycle tracking (precompiles/mod.rs).
         let executor = KonaExecutor::new(
             rollup_config.as_ref(),
             l2_provider.clone(),
             l2_provider,
-            PostExecEvmFactoryAdapter::new(ZkvmOpEvmFactory::new()),
-            OpAlloyReceiptBuilder::default(),
+            // A fn pointer, not the fn item: the driver needs the executor (and so the factory) to
+            // be `Debug`.
+            zkvm_op_precompiles as fn(OpSpecId) -> OpZkvmPrecompiles,
             None,
         );
         let mut driver = Driver::new(cursor, executor, pipeline);

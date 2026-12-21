@@ -1,8 +1,9 @@
 [toolchain]
-# [MANTLE] Our mantle-v2 dep family declares `rust-version = "1.94"`
-# (kona-genesis, alloy-op-evm, op-alloy, etc.), so the pin has to stay on a
-# nightly past 1.94 stabilization for `rustc-dev` to remain available to build
-# scripts. Upstream v3.12.0's own pin (nightly-2026-05-15) is a superset of that
-# constraint, so we track it rather than holding our older nightly-2026-02-15.
-channel = "nightly-2026-05-15"
+# [MANTLE] The mantle-v2 dep family (kona, op-evm2, alloy 2.8 on `dev/eip-8141`) declares
+# `rust-version = "1.100"`, so the pin has to stay on a nightly past 1.100 for `rustc-dev` to
+# remain available to build scripts. Before the evm2 move this tracked upstream v3.12.0's own
+# pin (nightly-2026-05-15, rustc 1.97); that no longer satisfies the deps (MANTLE_CHANGES.md
+# §3.8, §3.17). This is the host toolchain only: guest programs are built with SP1's own
+# toolchain (rustc 1.96), which is why evm2 is patched to mantle-xyz/evm2 in Cargo.toml.
+channel = "nightly-2026-11-10"
 components = ["llvm-tools", "rustc-dev", "rustfmt", "clippy"]

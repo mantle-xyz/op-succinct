@@ -156,4 +156,6 @@ allow-git = [
   "https://github.com/mantle-xyz/mantle-v2",
   "https://github.com/mantle-xyz/revm",
   "https://github.com/mantle-xyz/bn",
+  # evm2 with the DropGuard stand-in for SP1's guest rustc (MANTLE_CHANGES.md §3.17).
+  "https://github.com/mantle-xyz/evm2",
 ]
