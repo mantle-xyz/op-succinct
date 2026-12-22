@@ -81,23 +81,23 @@ vergen = "=9.0.4"
 vergen-git2 = "=1.0.5"
 
 # kona
-kona-mpt = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-kona-derive = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-kona-driver = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-kona-preimage = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", features = [
+kona-mpt = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+kona-derive = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+kona-driver = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+kona-preimage = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", features = [
     "rkyv",
     "serde",
 ] }
-kona-executor = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-kona-proof = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
+kona-executor = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+kona-proof = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
 
-kona-host = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-kona-providers-alloy = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
+kona-host = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+kona-providers-alloy = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
 # Note: kona-rpc is NOT included to avoid rollup-boost -> reth-optimism-primitives dependency.
 # RPC types are defined locally in utils/host/src/rpc_types.rs instead.
-kona-protocol = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-kona-registry = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-kona-genesis = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
+kona-protocol = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+kona-registry = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+kona-genesis = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
 
 # op-succinct
 op-succinct-prove = { path = "scripts/prove" }
@@ -170,10 +170,10 @@ alloy-sol-macro = { version = "1.6.0", default-features = false }
 alloy-chains = { version = "0.2.33", default-features = false }
 
 # OP Alloy - from mantle-v2 rust workspace (aligned with kona develop + alloy 2.0.4)
-op-alloy-consensus = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-op-alloy-rpc-types = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-op-alloy-rpc-types-engine = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
-op-alloy-network = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
+op-alloy-consensus = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+op-alloy-rpc-types = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+op-alloy-rpc-types-engine = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
+op-alloy-network = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
 
 # Execution
 # [MANTLE] kona executes on evm2 through op-evm2 (mantle-v2 `dev/eip-8141`), not revm.
@@ -182,7 +182,7 @@ op-alloy-network = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3d
 # substrate-bn (the guest still builds; it just gets slow). Feature unification turns it on for
 # the whole graph. evm2 itself is patched to mantle-xyz/evm2 below.
 evm2 = { version = "1.0.0", default-features = false, features = ["bn"] }
-op-evm2 = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3", default-features = false }
+op-evm2 = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63", default-features = false }
 
 # SP1 v6.10.0 (Hypercube) — must match the self-hosted prover network (sp1-cluster mantle-v2.9.0).
 sp1-sdk = { version = "=6.10.0", features = ["network", "blocking", "profiling"] }
@@ -260,11 +260,11 @@ tiny-keccak = { git = "https://github.com/sp1-patches/tiny-keccak", tag = "patch
 
 # Patch op-alloy to the mantle-v2 versions, so transitive deps from kona + op-alloy all resolve to
 # the same source.
-op-alloy-consensus = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-op-alloy-network = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-op-alloy-rpc-types = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-op-alloy-rpc-types-engine = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
-alloy-op-hardforks = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "b3dbfb9c8af91b5170b073424c0011da31b686a3" }
+op-alloy-consensus = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+op-alloy-network = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+op-alloy-rpc-types = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+op-alloy-rpc-types-engine = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
+alloy-op-hardforks = { git = "https://github.com/mantle-xyz/mantle-v2", rev = "cdb6c32627acf060725052b2c8ccd49184140c63" }
 
 # [MANTLE] Patch every revm-family crate to mantle-xyz/revm at the tag mantle-v2 `dev/eip-8141`
 # patches to. The guest no longer uses revm (it executes on evm2, §3.17); kona-host's

@@ -13,7 +13,7 @@ synchronizing future upstream changes.
 | Upstream tracking point | succinctlabs/op-succinct tag `v3.16.0` @ `8b6f696e` (§3.16; kona 1.9 from #1064 held). Previous: `v3.14.2` @ `aca26832` (merged in `f7c82947`), on the **v3 line** (upstream maintains v3 and v4 in parallel on different contracts — see the migration table below; never sync to a v4 tag). Merged, not squashed — the next sync's merge base depends on it. |
 | Mantle branch | `main` (this repo, `origin` = `mantle-xyz/op-succinct`). Sync branches are cut from `main` and merged back by PR; both the `mantle/op-succinct-v3.8.1` and `mantle/proposer-hardening` branches were deleted once merged (PR #43 / #46). |
 | Rust toolchain | nightly-2026-11-10 (rustc 1.102-nightly; host only — guests build with SP1's rustc 1.96). Was nightly-2026-05-15 (1.97) before the evm2 move (§3.17). |
-| Dependency source: kona / op-alloy / op-evm2 | `mantle-xyz/mantle-v2` @ **rev `b3dbfb9c`** (`dev/eip-8141`, after #454), 21 entries — kona on evm2 through op-evm2 (§3.17). A development branch, pinned by rev: move to a tag when mantle-v2 releases one. `kona-client`, `alloy-op-evm` and `op-revm` are no longer dependencies. Last released state: tag `v1.7.0` (`95c43e68`, kona v1.8.0 on revm), on `main`. |
+| Dependency source: kona / op-alloy / op-evm2 | `mantle-xyz/mantle-v2` @ **rev `cdb6c326`** (`dev/eip-8141`, after #465), 21 entries — kona on evm2 through op-evm2 (§3.17). A development branch, pinned by rev: move to a tag when mantle-v2 releases one. `kona-client`, `alloy-op-evm` and `op-revm` are no longer dependencies. Last released state: tag `v1.7.0` (`95c43e68`, kona v1.8.0 on revm), on `main`. |
 | Dependency source: evm2 / revm family | **evm2 1.0.0** (crates.io), patched to `mantle-xyz/evm2` @ rev `bd93bc69` (branch `mantle/sp1-dropguard`: upstream v1.0.0 + a `core::mem::DropGuard` stand-in so it builds on SP1's rustc 1.96; no EVM change). The guest has no revm. `mantle-xyz/revm` @ tag `v120-mantle.1` stays in `[patch.crates-io]` (12 entries, the tag mantle-v2 `dev/eip-8141` patches to) for kona-host, the only revm user left (§3.17). |
 | Dependency source: alloy-evm | No longer a dependency: the guest executes on evm2 / op-evm2 (§3.17). |
 | Dependency source: alloy core/network | crates.io `=2.8.0`, with `alloy-tx-macros` / `alloy-serde` held at 2.8.0 and alloy-trie / eip7928 / eip2930 / hardforks at mantle-v2 `dev/eip-8141`'s lockfile versions (2.9.0 breaks `canonical_hash`). **`alloy-signer-gcp` is held at `=2.4.2`**: 2.8 moves to gcloud-sdk 0.34, whose credentials replace the `TokenSourceType` the GCP HSM signer builds its in-memory client from (§3.17). |
@@ -1845,7 +1845,7 @@ and measurements: `~/docs/mantle-evm2-migration-research.md`, `~/docs/evm2-p1-h1
 
 | Change | Detail |
 |---|---|
-| mantle-v2 → `dev/eip-8141` @ `b3dbfb9c` | 21 entries by rev (development branch). `kona-client` dropped (nothing here used it; kona-host no longer depends on it). The `op-alloy` / `op-alloy-provider` patch entries went with it (unused). |
+| mantle-v2 → `dev/eip-8141` @ `cdb6c326` | 21 entries by rev (development branch). `kona-client` dropped (nothing here used it; kona-host no longer depends on it). The `op-alloy` / `op-alloy-provider` patch entries went with it (unused). |
 | guest EVM | `evm2 = 1.0.0` with **`features = ["bn"]`** and `op-evm2`. kona-executor and op-evm2 take evm2 with `default-features = false`; without `bn` the bn254 precompiles run on arkworks in software (still builds, silently slow). Feature unification turns it on for the graph. `revm`, `revm-precompile`, `op-revm`, `alloy-evm`, `alloy-op-evm` leave the workspace dependencies. |
 | `[patch.crates-io] evm2` → `mantle-xyz/evm2` @ `bd93bc69` | evm2 uses `core::mem::DropGuard` (4 call sites), unstable on rustc 1.96, the base of SP1's guest toolchain (`succinct-1.96.0`). The fork adds a crate-private stand-in with the same behaviour; nothing else changes. `cargo +1.96.0 test -p evm2`: 838 passed. Remove when SP1 ships a toolchain where the std type is stable. mantle-xyz forbids forking public repos; ops created the fork. |
 | `[patch.crates-io] sha2-v11` | evm2's sha256 precompile uses sha2 0.11. Without SP1's `patch-sha2-0.11.0-sp1-6.10.0` it runs in software (3–4.5×, measured in P1). The v3.14.2 note "only for revm 42" (§2.2 comment) no longer holds. |
@@ -1891,14 +1891,41 @@ malformed input (zero / order-sized r and s, random bytes), and on valid and inv
   `TrieDB::get_storage` hinted the account proof after the storage proof, and the online host
   replays only the last fine-grained hint, so a storage-trie node was never fetched. Fixed in
   mantle-v2 #454 (`b3dbfb9c`), found here.
-- ELFs rebuilt with `just build-elfs` on mantle-v2 `b3dbfb9c` / mantle-xyz/evm2 `bd93bc69`:
-  `range-elf-embedded` sha256 `3ab6b148c310bdce51a65a42c9bff24d3ba40139bdb6bc2d367a19dac67ef6e7`,
-  `aggregation-elf` sha256 `82b9629eb4073c914cad94dc93dcd82006a073617303b4c3d3c725e76ac8da9e`.
-  `rangeVkeyCommitment` `0x566274a8752794b70bd8604318ca7ecb08bd195748648c5f3647580f5e97f8a6`,
-  `aggregationVkey` `0x0000478126ce51bc1c96da86ff0e8e659f3a1db3758da7cbbc3199e9eed00118`.
+- The table was measured with a development build on `b3dbfb9c`'s code. The pin then moved to
+  `cdb6c326`; the changes that reach the guest:
+  - **#461 (consensus fix):** op-evm2 reads GasOracle's token ratio for every transaction, as
+    op-geth does. Before, a ratio set by a *contract* calling GasOracle (e.g. a multisig) left the
+    next transaction in the block on the old L1 fee, so its state root differed from op-geth's.
+    op-revm had the same bug, so the revm-based program on `main` still has it; it is not fixed
+    there separately and ships with the next version upgrade. Until then the ratio must be set by an
+    EOA calling GasOracle directly, as today, not through a multisig or another contract.
+  - **#459:** EIP-7934's 8 MiB block size limit from Limb; not reachable at a 60M gas limit
+    (mainnet's today). Before raising the gas limit above about 80M: fix op-reth, which refuses
+    such a block while building it, so safe head stalls (mantle-v2 `rust/MANTLE_CHANGES.md` §3.16);
+    and retire the revm-based program on `main`, which lacks the limit.
+  - **#456:** op-evm2 refuses a Mantle block before Arsia (`MantlePreArsiaBlock`, a node-local
+    error) instead of running it under OP's rules.
+- ELFs rebuilt with `just build-elfs` on mantle-v2 `cdb6c326` / mantle-xyz/evm2 `bd93bc69`:
+  `range-elf-embedded` sha256 `e75a4ffef8d5f9659e15f008815e5afa5a54ea81b7794f185ae197f0dce080f6`,
+  `aggregation-elf` sha256 `6d35f9a737ec0b20d5d2d4d59b4dac710bafa39bb58eb073943dffd59efb9677`.
+  `rangeVkeyCommitment` `0x7de0a50f7b73292b682291702d5a2aae5703579e25a804094f1f1af45a86b886`,
+  `aggregationVkey` `0x007c4b3d0996c3f5075a0c0193c65cbbb0b43bac176dc9ada834c304dae14b9a`.
   Both change versus the revm build, so the contracts need a vkey update before this ships.
+- **Mantle mainnet replay (2026-12-22):** 3000 consecutive blocks, `104898312 → 104901312`, in 30
+  batches of 100, executed with the ELFs above; the start and end output roots of all 30 batches
+  match op-node. The witnesses were collected live from op-reth while running the previous build
+  (mantle-v2 `29c90e9a`, also 30/30) and re-executed from the cache with these ELFs; the guest
+  verifies every preimage again. Load: 1219 user transactions (671 EIP-1559, 538 legacy, 10
+  EIP-7702), 134 distinct targets, 312.4M gas, 224 blocks with more than one user transaction, 44
+  transactions to GasOracle.
+  Not covered: user deposits (none in the range); only one contract creation; whether #461's case
+  (ratio set by a contract, then another transaction in the block) occurs was not checked, it rests
+  on mantle-v2's unit tests. Execution only: no proof has been generated with these ELFs. The six
+  Sepolia QA ranges above were not rerun on them.
+- Rebuild the ELFs **before** `cost-estimator`: it embeds them at compile time (`utils/elfs`), so
+  the other order replays the previous ELF.
 - **`rollupConfigHash` changes on Mantle mainnet (5000) and Mantle Sepolia (5003); not on the QA
-  chains.** kona on `b3dbfb9c` serializes `RollupConfig::l2_chain_id` with
+  chains.** kona on `dev/eip-8141` serializes `RollupConfig::l2_chain_id` with
   `serialize_with = "serialize_chain_id"` (`kona/crates/protocol/genesis/src/rollup.rs`), always a
   number. On v1.7.0 it used alloy-chains' `Chain` serializer, which writes a named chain as its
   name: 5000 and 5003 are `NamedChain::Mantle` / `MantleSepolia`, so the field was `"mantle"` /
@@ -1915,7 +1942,7 @@ malformed input (zero / order-sized r and s, random bytes), and on valid and inv
 
 | Item | Detail |
 |---|---|
-| mantle-v2 pin is a development rev | Move to a tag when mantle-v2 releases `dev/eip-8141`. Its own open items (hash parity on some op-revm fixtures, pre-Arsia blocks unexecutable — mantle-v2 §3.16) apply here: only Arsia-and-later ranges are provable, as before (§1.1). |
+| mantle-v2 pin is a development rev | Move to a tag when mantle-v2 releases `dev/eip-8141`. Its own open items (mantle-v2 §3.16) apply here. Pre-Arsia blocks are refused by op-evm2 since #456, so only Arsia-and-later ranges are provable, as before (§1.1). |
 | evm2 fork pin is a branch rev | `mantle-xyz/evm2` @ `bd93bc69` is the head of `mantle/sp1-dropguard`, not a tag, and `just verify-git-pins` checks tags only. A force-push or branch deletion would make clean builds (CI, docker) fail to fetch it. Tag it before release. |
 | GCP HSM signer on gcloud-sdk 0.34 | `alloy-signer-gcp` held at 2.4.2 (above). |
 | leanSPHINCS / EIP-8141 | Not in this change. Its Keccak needs the SP1 precompile too (research doc §2.7). |
